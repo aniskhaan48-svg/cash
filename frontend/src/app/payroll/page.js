@@ -376,12 +376,12 @@ export default function PayrollPage() {
             <label>ورقة Excel<select value={sheetIndex} onChange={e => changeSheet(e.target.value)}>{sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}</select></label>
             {!annualLayout(sheet.grid) && <label>صف العناوين<select value={headerIndex} onChange={e => changeHeader(e.target.value)}>{sheet.grid.slice(0, 25).map((r, i) => <option key={i} value={i}>الصف {i + 1}: {r.filter(Boolean).slice(0, 3).join(" | ").slice(0, 90)}</option>)}</select></label>}
           </div>
-          <div className="payroll-map-grid">{fields.filter(([k]) => !["allowances", "advances", "notes"].includes(k)).map(([k, label]) => <label key={k}>{label}{k === "employee_name" && <b> *</b>}
+          {!annualLayout(sheet.grid) && <div className="payroll-map-grid">{fields.filter(([k]) => !["allowances", "advances", "notes"].includes(k)).map(([k, label]) => <label key={k}>{label}{k === "employee_name" && <b> *</b>}
             <select value={mapping[k] ?? ""} onChange={e => { setMapping(p => ({ ...p, [k]: e.target.value })); setPreview([]); }}>
               <option value="">غير موجود</option>
               {header.map((h, i) => <option key={i} value={i}>{String.fromCharCode(65 + (i % 26))} — {String(h || `العمود ${i + 1}`).slice(0, 50)}</option>)}
             </select>
-          </label>)}</div>
+          </label>)}</div>}
           <button className="payroll-primary" onClick={buildPreview}>معاينة البيانات</button>
           <p className="payroll-hint">الإجمالي = الراتب + الإضافي + الحافز − الخصومات. يعرض البرنامج إجمالي Excel ويتحقق من مطابقته للحساب، ويمكنك تصحيح المبالغ قبل الحفظ.</p>
         </div>}
