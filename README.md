@@ -32,7 +32,7 @@ Railway reads the root `railway.json` and uses:
 ```text
 Build: npm run build
 Start: npm start
-Health check: /login
+Health check: /api/backend/health
 ```
 
 ## Local development

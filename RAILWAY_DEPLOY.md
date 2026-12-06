@@ -38,7 +38,7 @@ After deployment succeeds, open Settings > Networking and Generate Domain.
 Open `/login` on that domain.
 
 ## 5) Health checks
-Railway health check: `/login`
+Railway health check: `/api/backend/health`
 Backend internal health endpoint: `/health`
 
 ## 6) If deployment was previously configured with /backend

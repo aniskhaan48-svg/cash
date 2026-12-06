@@ -17,8 +17,8 @@
 .payroll-summary-strip>span{display:flex;flex-direction:column;gap:7px;padding:14px;border:1px solid #ecdcbf;background:#fbf4e6;border-radius:12px;color:#7c6c54}.payroll-summary-strip strong{font-size:18px;color:#373b22}
 .payroll-scroll{overflow:auto;border:1px solid #eee4d5;border-radius:12px;max-width:100%}.payroll-table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-size:12px}
 .payroll-table th{background:#f4ebd9;color:#574627;font-weight:800}.payroll-table th,.payroll-table td{padding:10px 9px;border-bottom:1px solid #efe8dd}.payroll-table tr:nth-child(even){background:#fffaf2}.payroll-table tfoot th{background:#e6dfcc}
-.payroll-table .number-cell{text-align:left;font-variant-numeric:tabular-nums}.payroll-edit-table input{min-width:86px;width:110px;font-size:12px;height:36px;min-height:36px}
-.payroll-edit-table .numeric{direction:ltr;text-align:left;max-width:110px}.payroll-mini-remove{font-size:11px;padding:7px!important}
+.payroll-table .number-cell{text-align:center;font-variant-numeric:tabular-nums}.payroll-edit-table input{min-width:86px;width:110px;font-size:12px;height:36px;min-height:36px}
+.payroll-edit-table .numeric{direction:ltr;text-align:center;max-width:110px}.payroll-mini-remove{font-size:11px;padding:7px!important}
 .payroll-actions{justify-content:flex-end;margin-top:20px}.payroll-alert{border:1px solid;padding:12px 16px;border-radius:10px;margin-bottom:17px;font-weight:700}
 .payroll-alert.error{color:#923a25;border-color:#f4c4b0;background:#fff0e7}.payroll-alert.success{color:#326239;border-color:#c7ddc7;background:#eff9ed}.payroll-alert.warning{color:#87630d;border-color:#ecd499;background:#fff8dd}
 .payroll-info{border:1px dashed #dfc796;background:#fff9ed;border-radius:12px;padding:22px;color:#806639}
@@ -171,3 +171,15 @@
   .payroll-monthly-grid th:first-child { text-align: right; }
   .payroll-monthly-grid .payroll-worker-cell { min-width: 0 !important; }
 }
+
+/* Payroll column alignment fix */
+.payroll-root .payroll-monthly-grid th, .payroll-root .payroll-monthly-grid td { vertical-align: middle !important; }
+.payroll-root .payroll-monthly-grid th:not(:first-child), .payroll-root .payroll-monthly-grid td:not(:first-child) { text-align: center !important; }
+.payroll-root .payroll-year-summary { min-width: 960px; table-layout: fixed; }
+.payroll-root .payroll-year-summary th, .payroll-root .payroll-year-summary td, .payroll-root .payroll-year-summary .number-cell { text-align: center !important; vertical-align: middle !important; }
+.payroll-root .payroll-year-summary th:first-child, .payroll-root .payroll-year-summary td:first-child { text-align: right !important; }
+
+.payroll-root .payroll-annual-detail th, .payroll-root .payroll-annual-detail td {text-align:center!important;vertical-align:middle!important;}
+.payroll-root .payroll-annual-detail thead tr:first-child th:nth-child(2), .payroll-root .payroll-annual-detail tbody td:nth-child(2) {text-align:right!important;}
+/* Align salary amounts with worker name */
+.payroll-root .payroll-preview .payroll-edit-table.payroll-monthly-grid tbody td { vertical-align: top !important; }

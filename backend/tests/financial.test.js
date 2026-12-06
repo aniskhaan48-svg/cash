@@ -94,7 +94,15 @@ function models(data, inTransaction = false) {
 
 const prisma = {
   users: { findUnique: async () => ({ ...user }) },
-  transactions: { findUnique: async (args) => models(state).transactions.findUnique(args) },
+  cashboxes: { findUnique: async (args) => models(state).cashboxes.findUnique(args) },
+  transactions: {
+    findUnique: async (args) => models(state).transactions.findUnique(args),
+    findMany: async (args) => models(state).transactions.findMany(args),
+  },
+  audit_logs: {
+    findFirst: async (args) => models(state).audit_logs.findFirst(args),
+    findMany: async (args) => models(state).audit_logs.findMany(args),
+  },
   $queryRaw: async (...args) => models(state).$queryRaw(...args),
   $transaction: async (work, options) => {
     assert.ok(["ReadCommitted", "RepeatableRead"].includes(options.isolationLevel));
@@ -220,6 +228,17 @@ test("concurrent stock consumption cannot exceed available quantity", async () =
   assert.deepEqual(results.map((result) => result.status).sort(), [200, 400]);
   assert.equal(state.stock.length, 2);
   assert.deepEqual(locks, ["items:1"]);
+});
+
+test("statement before the fixed opening date has a zero balance", async () => {
+  reset();
+  await request("/api/opening-balances", { cashbox_id: 1, amount: 100, opening_date: "2026-12-01" });
+  await request("/api/transactions", movement);
+  const result = await request("/api/statement?cashboxId=1&from=2026-11-01&to=2026-11-30", null, { method: "GET" });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.openingBalance, 0);
+  assert.equal(result.body.closingBalance, 0);
+  assert.deepEqual(result.body.transactions, []);
 });
 
 test("inventory batch validates all lines and rolls back partial storage failure", async () => {
