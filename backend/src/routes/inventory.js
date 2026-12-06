@@ -1,6 +1,8 @@
 const express = require("express");
 const prisma = require("../config/prisma");
 
+const { financialWrite, inputError, positiveId, dateOnly } = require("../services/financialWrites");
+
 const router = express.Router();
 
 const toDateKey = (value) => {
@@ -117,115 +119,42 @@ router.get("/dashboard", async (req, res) => {
   }
 });
 
-router.post("/consumption", async (req, res) => {
+async function saveMovements(req, res, movementType) {
   try {
-    const { item_id, quantity, movement_date } = req.body;
-    const qty = Number(quantity);
-
-    if (!item_id || !Number.isInteger(qty) || qty <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid item or quantity",
-      });
-    }
-
-    const item = await prisma.items.findUnique({
-      where: { id: BigInt(item_id) },
-      include: { movements: true },
+    // Accept the original single-item payload and the UI's atomic batch payload.
+    const input = req.body.entries === undefined ? [req.body] : req.body.entries;
+    if (!Array.isArray(input) || input.length === 0 || input.length > 500) throw inputError("أرسل من 1 إلى 500 صنف");
+    const seen = new Set();
+    const entries = input.map((row) => {
+      if (!row || typeof row !== "object") throw inputError("بيانات الصنف غير صحيحة");
+      const id = positiveId(row.item_id);
+      const qty = Number(row.quantity);
+      if (!Number.isSafeInteger(qty) || qty <= 0 || qty > 2147483647) throw inputError("الكمية يجب أن تكون عددًا صحيحًا موجبًا");
+      if (seen.has(String(id))) throw inputError("الصنف مكرر في الطلب");
+      seen.add(String(id));
+      return { id, qty };
     });
-
-    if (!item) {
-      return res.status(404).json({
-        success: false,
-        message: "Item not found",
-      });
-    }
-
-    const currentStock = calculateStock(item.movements);
-
-    if (qty > currentStock) {
-      return res.status(400).json({
-        success: false,
-        message: "الكمية المطلوبة أكبر من الرصيد المتاح",
-      });
-    }
-
-    const date = movement_date
-      ? new Date(`${movement_date}T00:00:00Z`)
-      : new Date();
-
-    await prisma.stock_movements.create({
-      data: {
-        item_id: BigInt(item_id),
-        movement_type: "OUT",
-        quantity: qty,
-        movement_date: date,
-      },
+    const date = dateOnly(req.body.movement_date);
+    const result = await financialWrite(req, `inventory:${movementType}`, entries.map(({ id }) => ({ table: "items", id })), async (tx) => {
+      for (const { id, qty } of entries) {
+        const item = await tx.items.findUnique({ where: { id }, include: { movements: true } });
+        if (!item) throw inputError("الصنف غير موجود", 404);
+        if (movementType === "OUT" && qty > calculateStock(item.movements)) throw inputError("الكمية المطلوبة أكبر من الرصيد المتاح");
+      }
+      await tx.stock_movements.createMany({ data: entries.map(({ id, qty }) => ({
+        item_id: id, movement_type: movementType, quantity: qty, movement_date: date,
+      })) });
+      return { status: 200, body: { success: true, message: movementType === "IN" ? "Stock added successfully" : "Consumption saved successfully" } };
     });
-
-    return res.json({
-      success: true,
-      message: "Consumption saved successfully",
-    });
+    return res.status(result.status).json(result.body);
   } catch (error) {
-    console.error("Consumption Error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Error saving consumption",
-    });
+    if (!error.status) console.error("Inventory Save Error:", error);
+    return res.status(error.status || 500).json({ success: false, message: error.status ? error.message : "تعذر حفظ حركة المخزون" });
   }
-});
+}
 
-router.post("/stock-in", async (req, res) => {
-  try {
-    const { item_id, quantity, movement_date } = req.body;
-    const qty = Number(quantity);
-
-    if (!item_id || !Number.isInteger(qty) || qty <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid item or quantity",
-      });
-    }
-
-    const item = await prisma.items.findUnique({
-      where: { id: BigInt(item_id) },
-      select: { id: true },
-    });
-
-    if (!item) {
-      return res.status(404).json({
-        success: false,
-        message: "Item not found",
-      });
-    }
-
-    const date = movement_date
-      ? new Date(`${movement_date}T00:00:00Z`)
-      : new Date();
-
-    await prisma.stock_movements.create({
-      data: {
-        item_id: BigInt(item_id),
-        movement_type: "IN",
-        quantity: qty,
-        movement_date: date,
-      },
-    });
-
-    return res.json({
-      success: true,
-      message: "Stock added successfully",
-    });
-  } catch (error) {
-    console.error("Stock In Error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Error adding stock",
-    });
-  }
-});
-
+router.post("/consumption", (req, res) => saveMovements(req, res, "OUT"));
+router.post("/stock-in", (req, res) => saveMovements(req, res, "IN"));
 
 router.get("/report", async (req, res) => {
   try {

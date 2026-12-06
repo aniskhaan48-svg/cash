@@ -57,15 +57,16 @@ export default function ConsumptionPage() {
 
     try {
       setSaving(true);
-      for (const { item, qty } of entries) {
-        const response = await apiFetch("/api/inventory/consumption", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ item_id: item.id, quantity: qty, movement_date: movementDate }),
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.message || "تعذر حفظ الاستهلاك");
-      }
+      const response = await apiFetch("/api/inventory/consumption", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entries: entries.map(({ item, qty }) => ({ item_id: item.id, quantity: qty })),
+          movement_date: movementDate,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "تعذر حفظ الاستهلاك");
 
       setQuantities({});
       setMessage("تم حفظ الاستهلاك اليومي بنجاح");

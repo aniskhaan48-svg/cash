@@ -34,7 +34,7 @@ const getStatement = async (req, res) => {
 
     if (!cashbox) return res.status(404).json({ message: "Cashbox not found" });
 
-    let running = opening.exists ? Number(opening.amount || 0) : 0;
+    let running = opening.exists && (!opening.date || opening.date <= to) ? Number(opening.amount || 0) : 0;
     let periodOpeningBalance = running;
     let openingCaptured = false;
     const rows = [];

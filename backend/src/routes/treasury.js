@@ -640,7 +640,7 @@ router.get("/report", async (req, res) => {
       const boxEntity = resolveCashboxEntity(box);
       if (entity !== "ALL" && boxEntity !== entity) continue;
       const opening = openingByCashbox.get(String(box.id));
-      let balance = opening?.exists ? Number(opening.amount || 0) : 0;
+      let balance = opening?.exists && (!opening.date || opening.date <= toKey) ? Number(opening.amount || 0) : 0;
       for (const tx of allCashToDate) {
         if (String(tx.cashbox_id) !== String(box.id) || deletedCashIds.has(String(tx.id))) continue;
         if (!isOnOrAfterOpening(tx.transaction_date, opening)) continue;

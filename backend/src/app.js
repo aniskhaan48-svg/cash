@@ -2,6 +2,7 @@ const express = require("express");
 const cors = require("cors");
 
 const routes = require("./routes");
+const prisma = require("./config/prisma");
 
 const app = express();
 
@@ -30,8 +31,14 @@ app.use(
 
 app.use(express.json({ limit: "1mb" }));
 
-app.get("/health", (req, res) => {
-  res.json({ name: "CashBox Cloud", status: "ok" });
+app.get("/health", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ name: "CashBox Cloud", status: "ok" });
+  } catch (error) {
+    res.status(503).json({ name: "CashBox Cloud", status: "unavailable" });
+  }
 });
 
 app.use("/", routes);

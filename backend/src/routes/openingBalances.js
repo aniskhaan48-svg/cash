@@ -6,6 +6,8 @@ const {
   writeAudit,
 } = require("../services/cashboxLedger");
 
+const { financialWrite, inputError, positiveId, dateOnly, moneyCents, moneyString } = require("../services/financialWrites");
+
 const router = express.Router();
 
 router.get("/", async (req, res) => {
@@ -45,58 +47,30 @@ router.get("/", async (req, res) => {
 
 router.post("/", async (req, res) => {
   try {
-    const { cashbox_id, amount, opening_date, note } = req.body;
-    const numericAmount = Number(amount);
-
-    if (
-      !cashbox_id ||
-      !Number.isFinite(numericAmount) ||
-      numericAmount < 0 ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(String(opening_date || ""))
-    ) {
-      return res.status(400).json({ message: "بيانات الرصيد الافتتاحي غير صحيحة" });
-    }
-
-    const cashbox = await prisma.cashboxes.findUnique({
-      where: { id: BigInt(cashbox_id) },
+    const id = positiveId(req.body.cashbox_id);
+    const amount = moneyCents(req.body.amount);
+    if (amount < 0n) throw inputError("الرصيد الافتتاحي غير صحيح");
+    if (!req.body.opening_date) throw inputError("تاريخ الرصيد الافتتاحي مطلوب");
+    const openingDate = dateOnly(req.body.opening_date).toISOString().slice(0, 10);
+    const result = await financialWrite(req, "opening-balances:create", [{ table: "cashboxes", id }], async (tx) => {
+      const cashbox = await tx.cashboxes.findUnique({ where: { id } });
+      if (!cashbox || cashbox.is_active === false) throw inputError("الصندوق غير موجود", 404);
+      const existing = await getOpeningBalance(id, tx);
+      if (existing.exists) throw inputError("تم تثبيت الرصيد الافتتاحي لهذا الصندوق مسبقًا", 409);
+      await writeAudit({
+        userId: req.user.id, action: "OPENING_BALANCE_SET", tableName: "cashboxes", recordId: id,
+        newValues: { amount: moneyString(amount), opening_date: openingDate, note: String(req.body.note || "").trim(), locked: true },
+      }, tx);
+      const currentBalance = await recalculateCashboxBalances(id, tx);
+      return { status: 201, body: {
+        message: "تم تثبيت الرصيد الافتتاحي بنجاح", cashbox_id: Number(id),
+        opening_balance: Number(moneyString(amount)), opening_date: openingDate, current_balance: currentBalance,
+      } };
     });
-
-    if (!cashbox || cashbox.is_active === false) {
-      return res.status(404).json({ message: "الصندوق غير موجود" });
-    }
-
-    const existing = await getOpeningBalance(cashbox_id);
-    if (existing.exists) {
-      return res.status(409).json({
-        message: "تم تثبيت الرصيد الافتتاحي لهذا الصندوق مسبقًا ولا يمكن تغييره من هذه الشاشة",
-      });
-    }
-
-    await writeAudit({
-      userId: req.user.id,
-      action: "OPENING_BALANCE_SET",
-      tableName: "cashboxes",
-      recordId: cashbox_id,
-      newValues: {
-        amount: numericAmount,
-        opening_date,
-        note: String(note || "").trim(),
-        locked: true,
-      },
-    });
-
-    const currentBalance = await recalculateCashboxBalances(cashbox_id);
-
-    return res.status(201).json({
-      message: "تم تثبيت الرصيد الافتتاحي بنجاح",
-      cashbox_id: Number(cashbox_id),
-      opening_balance: numericAmount,
-      opening_date,
-      current_balance: currentBalance,
-    });
+    return res.status(result.status).json(result.body);
   } catch (error) {
-    console.error("Opening Balance Save Error:", error);
-    return res.status(500).json({ message: "Server error" });
+    if (!error.status) console.error("Opening Balance Save Error:", error);
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "تعذر حفظ الرصيد الافتتاحي" });
   }
 });
 

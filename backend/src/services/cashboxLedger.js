@@ -1,4 +1,5 @@
 const prisma = require("../config/prisma");
+const { moneyCents, moneyString } = require("./financialWrites");
 
 const toPlainJson = (value) =>
   JSON.parse(
@@ -19,8 +20,8 @@ const toDateOnly = (value) => {
   return date.toISOString().slice(0, 10);
 };
 
-async function getDeletedTransactionIds() {
-  const logs = await prisma.audit_logs.findMany({
+async function getDeletedTransactionIds(db = prisma) {
+  const logs = await db.audit_logs.findMany({
     where: {
       table_name: "transactions",
       action: "DELETE",
@@ -31,8 +32,8 @@ async function getDeletedTransactionIds() {
   return new Set(logs.map((log) => String(log.record_id)));
 }
 
-async function getOpeningBalance(cashboxId) {
-  const log = await prisma.audit_logs.findFirst({
+async function getOpeningBalance(cashboxId, db = prisma) {
+  const log = await db.audit_logs.findFirst({
     where: {
       table_name: "cashboxes",
       record_id: BigInt(cashboxId),
@@ -62,6 +63,7 @@ async function getOpeningBalance(cashboxId) {
   return {
     exists: true,
     amount: Number(values.amount || 0),
+    amountDecimal: String(values.amount || 0),
     date: toDateOnly(values.opening_date || values.date || log.created_at),
     note: String(values.note || ""),
     createdAt: log.created_at,
@@ -76,7 +78,7 @@ function isOnOrAfterOpening(transactionDate, opening) {
   return Boolean(txDate && txDate >= opening.date);
 }
 
-async function writeAudit({ userId, action, tableName, recordId, oldValues = null, newValues = null }) {
+async function writeAudit({ userId, action, tableName, recordId, oldValues = null, newValues = null }, db = prisma) {
   const data = {
     user_id: BigInt(userId),
     action,
@@ -87,48 +89,54 @@ async function writeAudit({ userId, action, tableName, recordId, oldValues = nul
   if (oldValues != null) data.old_values = toPlainJson(oldValues);
   if (newValues != null) data.new_values = toPlainJson(newValues);
 
-  return prisma.audit_logs.create({ data });
+  return db.audit_logs.create({ data });
 }
 
-async function recalculateCashboxBalances(cashboxId) {
+function calculateBalances(transactions, opening, deletedIds) {
+  let historicalRunning = 0n;
+  let liveRunning = opening.exists ? moneyCents(opening.amountDecimal ?? opening.amount) : 0n;
+  const balances = new Map();
+  const ordered = [...transactions].sort((a, b) =>
+    new Date(a.transaction_date) - new Date(b.transaction_date) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+  for (const transaction of ordered) {
+    if (deletedIds.has(String(transaction.id))) continue;
+    const amount = moneyCents(transaction.amount);
+    const delta = transaction.type === "IN" ? amount : -amount;
+    if (opening.exists && !isOnOrAfterOpening(transaction.transaction_date, opening)) {
+      historicalRunning += delta;
+      balances.set(String(transaction.id), moneyString(historicalRunning));
+    } else {
+      liveRunning += delta;
+      balances.set(String(transaction.id), moneyString(liveRunning));
+    }
+  }
+  return { balance: Number(moneyString(liveRunning)), balances };
+}
+
+async function recalculateCashboxBalances(cashboxId, db = prisma) {
   const [opening, deletedIds, transactions] = await Promise.all([
-    getOpeningBalance(cashboxId),
-    getDeletedTransactionIds(),
-    prisma.transactions.findMany({
+    getOpeningBalance(cashboxId, db),
+    getDeletedTransactionIds(db),
+    db.transactions.findMany({
       where: { cashbox_id: BigInt(cashboxId) },
       orderBy: [{ transaction_date: "asc" }, { id: "asc" }],
     }),
   ]);
 
-  let historicalRunning = 0;
-  let liveRunning = opening.exists ? Number(opening.amount || 0) : 0;
-
+  const { balance, balances } = calculateBalances(transactions, opening, deletedIds);
   for (const transaction of transactions) {
     if (deletedIds.has(String(transaction.id))) continue;
-
-    const amount = Number(transaction.amount || 0);
-    const delta = transaction.type === "IN" ? amount : -amount;
-    let nextBalance;
-
-    if (opening.exists && !isOnOrAfterOpening(transaction.transaction_date, opening)) {
-      // Historical movements keep their own running balance for audit/reporting,
-      // but do not alter the live balance after the fixed opening count.
-      historicalRunning += delta;
-      nextBalance = historicalRunning;
-    } else {
-      liveRunning += delta;
-      nextBalance = liveRunning;
-    }
-
-    if (Math.abs(Number(transaction.balance_after || 0) - nextBalance) > 0.004) {
-      await prisma.transactions.update({
+    const nextBalance = balances.get(String(transaction.id));
+    if (moneyCents(transaction.balance_after || 0) !== moneyCents(nextBalance)) {
+      await db.transactions.update({
         where: { id: transaction.id },
         data: { balance_after: nextBalance },
       });
     }
   }
 
-  return liveRunning;
+  return balance;
 }
 
 async function getActiveTransactions({ cashboxId = null } = {}) {
@@ -149,6 +157,7 @@ module.exports = {
   getActiveTransactions,
   isOnOrAfterOpening,
   recalculateCashboxBalances,
+  calculateBalances,
   toPlainJson,
   toDateOnly,
   writeAudit,
