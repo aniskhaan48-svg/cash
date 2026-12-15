@@ -1,3 +1,4 @@
+const { positiveId, moneyCents, moneyString, businessTodayKey, dateOnly } = require("../services/financialWrites");
 const prisma = require("../config/prisma");
 const {
   getDeletedTransactionIds,
@@ -10,7 +11,8 @@ const dashboard = async (req, res) => {
     const { cashboxId } = req.query;
 
     const selectedCashboxId =
-      cashboxId && cashboxId !== "all" ? Number(cashboxId) : null;
+      cashboxId && cashboxId !== "all" ? Number(positiveId(cashboxId)) : null;
+    const today = businessTodayKey();
 
     const cashboxWhere = selectedCashboxId
       ? { is_active: true, id: BigInt(selectedCashboxId) }
@@ -19,7 +21,10 @@ const dashboard = async (req, res) => {
     const [cashboxes, allTransactions, deletedIds] = await Promise.all([
       prisma.cashboxes.findMany({ where: cashboxWhere, orderBy: { id: "asc" } }),
       prisma.transactions.findMany({
-        where: selectedCashboxId ? { cashbox_id: BigInt(selectedCashboxId) } : {},
+        where: {
+          ...(selectedCashboxId ? { cashbox_id: BigInt(selectedCashboxId) } : {}),
+          transaction_date: { lte: dateOnly(today) },
+        },
         include: { cashboxes: true },
         orderBy: [{ transaction_date: "desc" }, { id: "desc" }],
       }),
@@ -41,56 +46,35 @@ const dashboard = async (req, res) => {
       return isOnOrAfterOpening(transaction.transaction_date, opening);
     });
 
-    let income = 0;
-    let expense = 0;
-    let openingTotal = 0;
-    const cashboxesMap = {};
-
-    cashboxes.forEach((box) => {
+    const number = cents => Number(moneyString(cents));
+    let income = 0n;
+    let expense = 0n;
+    let openingTotal = 0n;
+    const balances = new Map();
+    const cashboxRows = cashboxes.map((box) => {
       const opening = openingByCashbox.get(String(box.id));
-      const openingAmount = opening?.exists ? Number(opening.amount || 0) : 0;
-      openingTotal += openingAmount;
-      cashboxesMap[Number(box.id)] = {
-        id: Number(box.id),
-        name: box.name_ar,
-        openingBalance: openingAmount,
-        openingDate: opening?.date || null,
-        balance: openingAmount,
+      const amount = opening?.exists && (!opening.date || opening.date <= today)
+        ? moneyCents(opening.amountDecimal ?? opening.amount) : 0n;
+      openingTotal += amount;
+      balances.set(String(box.id), amount);
+      return {
+        id: Number(box.id), name: box.name_ar,
+        openingBalance: number(amount), openingDate: opening?.date || null,
       };
     });
 
-    activeTransactions.forEach((transaction) => {
-      const amount = Number(transaction.amount || 0);
-      const id = Number(transaction.cashbox_id);
-
-      if (transaction.type === "IN") {
-        income += amount;
-        if (cashboxesMap[id]) cashboxesMap[id].balance += amount;
-      } else if (transaction.type === "OUT") {
-        expense += amount;
-        if (cashboxesMap[id]) cashboxesMap[id].balance -= amount;
-      }
-    });
-
-    const runningByCashbox = {};
+    // The query orders newest first. Accumulate oldest first, including same-day IDs.
     const balanceAfterMap = new Map();
-    cashboxes.forEach((box) => {
-      const opening = openingByCashbox.get(String(box.id));
-      runningByCashbox[String(box.id)] = opening?.exists ? Number(opening.amount || 0) : 0;
-    });
-
-    [...activeTransactions]
-      .sort((a, b) => {
-        const dateDiff = new Date(a.transaction_date) - new Date(b.transaction_date);
-        if (dateDiff !== 0) return dateDiff;
-        return Number(a.id - b.id);
-      })
-      .forEach((transaction) => {
-        const key = String(transaction.cashbox_id);
-        const amount = Number(transaction.amount || 0);
-        runningByCashbox[key] += transaction.type === "IN" ? amount : -amount;
-        balanceAfterMap.set(String(transaction.id), runningByCashbox[key]);
-      });
+    for (const transaction of [...activeTransactions].reverse()) {
+      const key = String(transaction.cashbox_id);
+      const amount = moneyCents(transaction.amount);
+      const incoming = transaction.type === "IN";
+      if (incoming) income += amount;
+      else expense += amount;
+      const next = balances.get(key) + (incoming ? amount : -amount);
+      balances.set(key, next);
+      balanceAfterMap.set(String(transaction.id), number(next));
+    }
 
     const lastTransactions = activeTransactions.slice(0, 10).map((transaction) => ({
       id: Number(transaction.id),
@@ -104,15 +88,16 @@ const dashboard = async (req, res) => {
 
     return res.json({
       selectedCashboxId,
-      openingBalance: openingTotal,
-      currentBalance: openingTotal + income - expense,
-      todayIncome: income,
-      todayExpense: expense,
+      openingBalance: number(openingTotal),
+      currentBalance: number(openingTotal + income - expense),
+      todayIncome: number(income),
+      todayExpense: number(expense),
       todayTransactions: activeTransactions.length,
-      cashboxes: Object.values(cashboxesMap),
+      cashboxes: cashboxRows.map(box => ({ ...box, balance: number(balances.get(String(box.id))) })),
       lastTransactions,
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Dashboard Error:", error);
     return res.status(500).json({ message: "Server error" });
   }

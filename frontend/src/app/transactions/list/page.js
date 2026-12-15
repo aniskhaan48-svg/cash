@@ -1,5 +1,6 @@
 "use client";
 
+import { useSessionRole } from "../../../components/AccessGate";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Sidebar from "../../../components/Sidebar";
@@ -14,7 +15,7 @@ export default function TransactionsListPage() {
   const router = useRouter();
   const [transactions, setTransactions] = useState([]);
   const [search, setSearch] = useState("");
-  const [role, setRole] = useState("");
+  const role = useSessionRole();
   const [cashboxes, setCashboxes] = useState([]);
   const [categories, setCategories] = useState([]);
   const [editing, setEditing] = useState(null);
@@ -23,12 +24,11 @@ export default function TransactionsListPage() {
 
   const canManage = role === "CEO" || role === "MANAGER";
 
-  const loadTransactions = async () => {
-    const res = await apiFetch("/api/transactions");
+  const loadTransactions = () => apiFetch("/api/transactions").then(async (res) => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
     setTransactions(Array.isArray(data) ? data : []);
-  };
+  });
 
   useEffect(() => {
     let user = {};
@@ -37,7 +37,6 @@ export default function TransactionsListPage() {
       router.replace("/dashboard");
       return;
     }
-    setRole(user.role || "");
 
     loadTransactions().catch((err) => {
       console.error(err);

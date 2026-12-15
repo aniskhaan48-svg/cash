@@ -1,5 +1,6 @@
 "use client";
 
+import { useSessionRole } from "../../../components/AccessGate";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Sidebar from "../../../components/Sidebar";
@@ -27,28 +28,24 @@ const emptyForm = () => ({
 
 export default function TreasuryAccountsPage() {
   const router = useRouter();
-  const [role, setRole] = useState("");
+  const role = useSessionRole();
   const [accounts, setAccounts] = useState([]);
   const [form, setForm] = useState(emptyForm());
   const [editId, setEditId] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
   const canManage = role === "CEO" || role === "MANAGER";
 
-  const loadAccounts = async () => {
-    setLoading(true);
-    try {
-      const response = await apiFetch("/api/treasury/accounts");
+  const loadAccounts = () => {
+    return apiFetch("/api/treasury/accounts").then(async (response) => {
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "تعذر تحميل الحسابات");
       setAccounts(Array.isArray(result) ? result : []);
-    } catch (error) {
+    }).catch((error) => {
       setMessage(error.message || "تعذر تحميل الحسابات");
-    } finally {
-      setLoading(false);
-    }
+    }).finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -58,9 +55,7 @@ export default function TreasuryAccountsPage() {
       router.replace("/dashboard");
       return;
     }
-    setRole(user.role || "");
     loadAccounts();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   const reset = () => {
@@ -87,6 +82,7 @@ export default function TreasuryAccountsPage() {
       if (!response.ok) throw new Error(result.message || "تعذر حفظ الحساب");
       setMessage(editId ? "تم تحديث الحساب" : "تم إنشاء الحساب");
       reset();
+      setLoading(true);
       await loadAccounts();
     } catch (error) {
       setMessage(error.message || "تعذر حفظ الحساب");
@@ -183,7 +179,7 @@ export default function TreasuryAccountsPage() {
 
         <section className="cb-panel">
           <div className="cb-panel-body">
-            <div className="cb-panel-head"><div><h2 className="cb-panel-title">الحسابات الحالية</h2><p className="cb-panel-subtitle">الرصيد الظاهر هو الرصيد بعد آخر حركة محفوظة</p></div><button onClick={loadAccounts} className="cb-outline-button">تحديث</button></div>
+            <div className="cb-panel-head"><div><h2 className="cb-panel-title">الحسابات الحالية</h2><p className="cb-panel-subtitle">الرصيد الظاهر هو الرصيد بعد آخر حركة محفوظة</p></div><button onClick={() => { setLoading(true); loadAccounts(); }} className="cb-outline-button">تحديث</button></div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse">
                 <thead><tr className="border-b bg-[#faf6ed]"><th className="p-3">الجهة</th><th className="p-3">الحساب</th><th className="p-3">النوع</th><th className="p-3">رصيد البداية</th><th className="p-3">تاريخ البداية</th><th className="p-3">الرصيد بعد آخر حركة</th><th className="p-3">الحالة</th><th className="p-3">الإجراء</th></tr></thead>

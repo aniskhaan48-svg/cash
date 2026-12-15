@@ -31,21 +31,17 @@ export default function OpeningBalancePage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const response = await apiFetch("/api/opening-balances");
+  const load = () => {
+    return apiFetch("/api/opening-balances").then(async (response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       setRows(Array.isArray(data) ? data : []);
       const firstUnlocked = (Array.isArray(data) ? data : []).find((item) => !item.is_locked);
       if (firstUnlocked) setCashboxId(String(firstUnlocked.cashbox_id));
-    } catch (err) {
+    }).catch((err) => {
       console.error(err);
       setError("تعذر تحميل بيانات الرصيد الافتتاحي");
-    } finally {
-      setLoading(false);
-    }
+    }).finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -98,6 +94,7 @@ export default function OpeningBalancePage() {
       setMessage("تم تثبيت الرصيد الافتتاحي بنجاح");
       setAmount("");
       setNote("");
+      setLoading(true);
       await load();
     } catch (err) {
       setError(err.message || "حدث خطأ أثناء الحفظ");

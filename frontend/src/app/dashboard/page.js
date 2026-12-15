@@ -1,5 +1,7 @@
 "use client";
 
+import InventoryQuantity from "../../components/InventoryQuantity";
+import InventoryMovements from "../../components/InventoryMovements";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import Sidebar from "../../components/Sidebar";
@@ -121,7 +123,7 @@ function StoreKeeperDashboard({ data, user }) {
                 </div>
                 <div className="cb-warehouse-item-icon"><SvgIcon type="ticket" /></div>
               </div>
-              <div className="cb-warehouse-stock-number">{formatQty(item.stock)} <small>{item.unit}</small></div>
+              <div className="cb-warehouse-stock-number"><InventoryQuantity value={item.stock} unit={item.unit} /></div>
               <div className="cb-warehouse-item-moves">
                 <div className="in"><span>إدخال اليوم</span><strong>+{formatQty(item.todayIn)}</strong></div>
                 <div className="out"><span>استهلاك اليوم</span><strong>-{formatQty(item.todayOut)}</strong></div>
@@ -154,28 +156,11 @@ function StoreKeeperDashboard({ data, user }) {
           <div className="cb-panel-body">
             <div className="cb-panel-head">
               <div>
-                <h2 className="cb-panel-title">آخر حركة للمستودع</h2>
+                <h2 className="cb-panel-title">آخر حركات المستودع</h2>
                 <p className="cb-panel-subtitle">آخر عمليات الإدخال والاستهلاك المسجلة</p>
               </div>
             </div>
-            <div className="cb-warehouse-movement-list">
-              {recent.length === 0 ? (
-                <div className="py-8 text-center text-sm text-[#8c8171]">لا توجد حركة مخزون حتى الآن</div>
-              ) : recent.map((movement) => {
-                const isIn = movement.type === "IN";
-                return (
-                  <div key={movement.id} className="cb-warehouse-movement-row">
-                    <div className={`cb-transaction-icon ${isIn ? "income" : "expense"}`}><SvgIcon type={isIn ? "stockIn" : "stockOut"} /></div>
-                    <div className="min-w-0">
-                      <div className="cb-transaction-desc">{movement.itemName}</div>
-                      <div className="cb-transaction-date">{movement.date ? new Date(movement.date).toLocaleDateString("ar-SA") : "-"}</div>
-                    </div>
-                    <div className={`cb-warehouse-movement-type ${isIn ? "in" : "out"}`}>{isIn ? "إدخال" : "استهلاك"}</div>
-                    <div className={`cb-transaction-amount ${isIn ? "income" : "expense"}`}>{isIn ? "+" : "-"}{formatQty(movement.quantity)} {movement.unit}</div>
-                  </div>
-                );
-              })}
-            </div>
+            <InventoryMovements movements={recent} />
           </div>
         </section>
       </main>
@@ -186,37 +171,37 @@ function StoreKeeperDashboard({ data, user }) {
 export default function DashboardPage() {
   const [data, setData] = useState(null);
   const [warehouseData, setWarehouseData] = useState(null);
-  const [dashboardMode, setDashboardMode] = useState(null);
   const [user, setUser] = useState({});
 
   useEffect(() => {
     let storedUser = {};
     try {
-      storedUser = JSON.parse(localStorage.getItem("user") || "{}");
-      setUser(storedUser);
-    } catch {
-      setUser({});
-    }
+      storedUser = JSON.parse(localStorage.getItem("user") || "{}") || {};
+    } catch {}
 
     if (storedUser.role === "STORE_KEEPER") {
-      setDashboardMode("warehouse");
       apiFetch(`/api/inventory/dashboard?date=${getLocalDateKey()}`)
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.json();
         })
-        .then((result) => setWarehouseData(result))
+        .then((result) => {
+          setUser(storedUser);
+          setWarehouseData(result);
+        })
         .catch((err) => console.error("Inventory Dashboard Error:", err));
       return;
     }
 
-    setDashboardMode("finance");
     apiFetch("/api/dashboard")
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       })
-      .then((result) => setData(result))
+      .then((result) => {
+        setUser(storedUser);
+        setData(result);
+      })
       .catch((err) => console.error("Dashboard Error:", err));
   }, []);
 
@@ -231,12 +216,11 @@ export default function DashboardPage() {
     };
   }, [data]);
 
-  if (dashboardMode === "warehouse") {
-    if (!warehouseData) return <div className="cb-loading">جاري تحميل بيانات المستودع...</div>;
+  if (warehouseData) {
     return <StoreKeeperDashboard data={warehouseData} user={user} />;
   }
 
-  if (dashboardMode === null || !data) {
+  if (!data) {
     return <div className="cb-loading">جاري تحميل البيانات...</div>;
   }
 

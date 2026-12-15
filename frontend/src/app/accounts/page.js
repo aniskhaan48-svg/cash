@@ -22,12 +22,11 @@ export default function AccountsPage() {
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState("ALL");
 
-  const load = async () => {
-    const res = await apiFetch("/api/master-data/categories?all=1");
+  const load = () => apiFetch("/api/master-data/categories?all=1").then(async (res) => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || "تعذر تحميل الحسابات");
     setAccounts(Array.isArray(data) ? data : []);
-  };
+  });
 
   useEffect(() => {
     let user = {};

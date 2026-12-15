@@ -230,6 +230,32 @@ test("concurrent stock consumption cannot exceed available quantity", async () =
   assert.deepEqual(locks, ["items:1"]);
 });
 
+test("a later delivery cannot cover a backdated issue or a subsequent shortage", async () => {
+  reset();
+  const row = (movement_date, quantity) => ({ item_id: 1, movement_date, quantity });
+  const issue = (date, qty) => request("/api/inventory/consumption", row(date, qty));
+  await request("/api/inventory/stock-in", row("2026-01-02", 10));
+  assert.equal((await issue("2026-01-01", 1)).status, 400);
+  assert.equal((await issue("2026-01-04", 8)).status, 200);
+  await request("/api/inventory/stock-in", row("2026-01-05", 10));
+  assert.equal((await issue("2026-01-03", 3)).status, 400);
+  assert.equal((await issue("2026-01-03", 2)).status, 200);
+  assert.equal(state.stock.length, 4);
+});
+
+test("invalid calendar periods fail before querying ledger data", async () => {
+  reset();
+  for (const path of [
+    "/api/statement?cashboxId=1&from=2026-02-29&to=2026-03-01",
+    "/api/inventory/dashboard?date=2026-04-31",
+    "/api/inventory/report?period=monthly&month=2026-13",
+    "/api/treasury/report?from=2026-02-30&to=2026-03-01",
+    "/api/treasury/accounts?asOf=invalid",
+  ]) {
+    assert.equal((await request(path, null, { method: "GET" })).status, 400, path);
+  }
+});
+
 test("statement before the fixed opening date has a zero balance", async () => {
   reset();
   await request("/api/opening-balances", { cashbox_id: 1, amount: 100, opening_date: "2026-12-01" });

@@ -1,7 +1,7 @@
 const express = require("express");
 const prisma = require("../config/prisma");
 
-const { financialWrite, inputError, positiveId, dateOnly } = require("../services/financialWrites");
+const { financialWrite, inputError, positiveId, dateOnly, businessTodayKey } = require("../services/financialWrites");
 
 const router = express.Router();
 
@@ -19,10 +19,22 @@ const calculateStock = (movements = []) =>
     return total;
   }, 0);
 
+// A backdated issue is appended after other rows on its date. Every later
+// running balance must still cover it, including withdrawals before a refill.
+function availableAt(movements, date) {
+  let balance = 0;
+  let available = Infinity;
+  for (const row of movements) {
+    if (row.movement_date > date) available = Math.min(available, balance);
+    balance += row.movement_type === "IN" ? row.quantity : -row.quantity;
+  }
+  return Math.min(available, balance);
+}
+
 router.get("/stock", async (req, res) => {
   try {
     const items = await prisma.items.findMany({
-      include: { movements: true },
+      include: { movements: { where: { movement_date: { lte: dateOnly() } } } },
       orderBy: { id: "asc" },
     });
 
@@ -42,13 +54,13 @@ router.get("/stock", async (req, res) => {
 
 router.get("/dashboard", async (req, res) => {
   try {
-    const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ""))
-      ? String(req.query.date)
-      : new Date().toISOString().slice(0, 10);
+    const asOf = dateOnly(req.query.date);
+    const selectedDate = toDateKey(asOf);
 
     const items = await prisma.items.findMany({
       include: {
         movements: {
+          where: { movement_date: { lte: asOf } },
           orderBy: [{ movement_date: "desc" }, { id: "desc" }],
         },
       },
@@ -83,6 +95,7 @@ router.get("/dashboard", async (req, res) => {
     });
 
     const recentMovements = await prisma.stock_movements.findMany({
+      where: { movement_date: { lte: asOf } },
       include: { item: true },
       orderBy: [{ movement_date: "desc" }, { id: "desc" }],
       take: 12,
@@ -114,6 +127,7 @@ router.get("/dashboard", async (req, res) => {
       })),
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Inventory Dashboard Error:", error);
     return res.status(500).json({ message: "Error loading inventory dashboard" });
   }
@@ -137,9 +151,12 @@ async function saveMovements(req, res, movementType) {
     const date = dateOnly(req.body.movement_date);
     const result = await financialWrite(req, `inventory:${movementType}`, entries.map(({ id }) => ({ table: "items", id })), async (tx) => {
       for (const { id, qty } of entries) {
-        const item = await tx.items.findUnique({ where: { id }, include: { movements: true } });
+        const item = await tx.items.findUnique({
+          where: { id },
+          include: { movements: { orderBy: [{ movement_date: "asc" }, { id: "asc" }] } },
+        });
         if (!item) throw inputError("الصنف غير موجود", 404);
-        if (movementType === "OUT" && qty > calculateStock(item.movements)) throw inputError("الكمية المطلوبة أكبر من الرصيد المتاح");
+        if (movementType === "OUT" && qty > availableAt(item.movements, date)) throw inputError("الكمية تتجاوز الرصيد المتاح في تاريخ الاستهلاك أو تؤدي إلى رصيد سالب لاحقًا");
       }
       await tx.stock_movements.createMany({ data: entries.map(({ id, qty }) => ({
         item_id: id, movement_type: movementType, quantity: qty, movement_date: date,
@@ -159,25 +176,22 @@ router.post("/stock-in", (req, res) => saveMovements(req, res, "IN"));
 router.get("/report", async (req, res) => {
   try {
     const period = req.query.period === "monthly" ? "monthly" : "daily";
-    const today = new Date().toISOString().slice(0, 10);
+    const today = businessTodayKey();
 
     let startKey;
     let endKey;
     let label;
 
     if (period === "monthly") {
-      const month = /^\d{4}-\d{2}$/.test(String(req.query.month || ""))
-        ? String(req.query.month)
-        : today.slice(0, 7);
+      const month = req.query.month ?? today.slice(0, 7);
+      dateOnly(`${month}-01`);
       const [year, monthNumber] = month.split("-").map(Number);
       const end = new Date(Date.UTC(year, monthNumber, 0));
       startKey = `${month}-01`;
       endKey = end.toISOString().slice(0, 10);
       label = month;
     } else {
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ""))
-        ? String(req.query.date)
-        : today;
+      const date = toDateKey(dateOnly(req.query.date));
       startKey = date;
       endKey = date;
       label = date;
@@ -186,6 +200,7 @@ router.get("/report", async (req, res) => {
     const items = await prisma.items.findMany({
       include: {
         movements: {
+          where: { movement_date: { lte: dateOnly(endKey) } },
           orderBy: [{ movement_date: "asc" }, { id: "asc" }],
         },
       },
@@ -259,7 +274,7 @@ router.get("/report", async (req, res) => {
     const movements = itemReports
       .flatMap((item) => item.movements)
       .sort((a, b) => {
-        const dateDiff = String(b.date).localeCompare(String(a.date));
+        const dateDiff = b.date.getTime() - a.date.getTime();
         return dateDiff || b.id - a.id;
       });
 
@@ -273,6 +288,7 @@ router.get("/report", async (req, res) => {
       movements,
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Inventory Report Error:", error);
     return res.status(500).json({ message: "Error loading inventory report" });
   }

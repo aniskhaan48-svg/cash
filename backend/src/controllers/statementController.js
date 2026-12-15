@@ -1,3 +1,4 @@
+const { dateOnly, positiveId, moneyCents, moneyString } = require("../services/financialWrites");
 const prisma = require("../config/prisma");
 const {
   getDeletedTransactionIds,
@@ -17,16 +18,17 @@ const getStatement = async (req, res) => {
       return res.status(400).json({ message: "cashboxId, from and to are required" });
     }
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(from)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(to)) || from > to) {
+    const id = positiveId(cashboxId);
+    if (dateOnly(from) > dateOnly(to)) {
       return res.status(400).json({ message: "Invalid date range" });
     }
 
     const [cashbox, opening, deletedIds, transactions] = await Promise.all([
-      prisma.cashboxes.findUnique({ where: { id: BigInt(cashboxId) } }),
+      prisma.cashboxes.findUnique({ where: { id: id } }),
       getOpeningBalance(cashboxId),
       getDeletedTransactionIds(),
       prisma.transactions.findMany({
-        where: { cashbox_id: BigInt(cashboxId) },
+        where: { cashbox_id: id },
         orderBy: [{ transaction_date: "asc" }, { id: "asc" }],
         include: { categories: true },
       }),
@@ -34,7 +36,7 @@ const getStatement = async (req, res) => {
 
     if (!cashbox) return res.status(404).json({ message: "Cashbox not found" });
 
-    let running = opening.exists && (!opening.date || opening.date <= to) ? Number(opening.amount || 0) : 0;
+    let running = opening.exists && (!opening.date || opening.date <= to) ? moneyCents(opening.amountDecimal ?? opening.amount) : 0n;
     let periodOpeningBalance = running;
     let openingCaptured = false;
     const rows = [];
@@ -48,24 +50,23 @@ const getStatement = async (req, res) => {
     for (const transaction of activeTransactions) {
       const txDate = toDateOnly(transaction.transaction_date);
       if (!txDate) continue;
+      if (txDate > to) break;
 
       if (txDate >= from && !openingCaptured) {
         periodOpeningBalance = running;
         openingCaptured = true;
       }
 
-      const amount = Number(transaction.amount || 0);
+      const amount = moneyCents(transaction.amount);
       running += transaction.type === "IN" ? amount : -amount;
 
       if (txDate >= from && txDate <= to) {
         rows.push({
           ...serialize(transaction),
-          runningBalance: running,
-          balance_after: running,
+          runningBalance: Number(moneyString(running)),
+          balance_after: Number(moneyString(running)),
         });
       }
-
-      if (txDate > to) break;
     }
 
     if (!openingCaptured) periodOpeningBalance = running;
@@ -76,11 +77,12 @@ const getStatement = async (req, res) => {
       cashbox: { id: Number(cashbox.id), name_ar: cashbox.name_ar },
       fixedOpeningBalance: opening.exists ? opening.amount : 0,
       fixedOpeningDate: opening.date,
-      openingBalance: periodOpeningBalance,
-      closingBalance: rows.length ? Number(rows[rows.length - 1].runningBalance) : periodOpeningBalance,
+      openingBalance: Number(moneyString(periodOpeningBalance)),
+      closingBalance: Number(moneyString(running)),
       transactions: rows,
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Statement Error:", error);
     return res.status(500).json({ message: "Server error" });
   }

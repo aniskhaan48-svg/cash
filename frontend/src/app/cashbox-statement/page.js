@@ -19,25 +19,13 @@ export default function CashboxStatementPage() {
   const [searched, setSearched] = useState(false);
 
   useEffect(() => {
-    loadCashboxes();
+    apiFetch("/api/cashboxes")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
+        setCashboxes(await res.json());
+      })
+      .catch((error) => console.error("Cashboxes Error:", error));
   }, []);
-
-  const loadCashboxes = async () => {
-    try {
-      const res = await apiFetch(
-        "/api/cashboxes"
-      );
-
-      if (!res.ok) {
-        throw new Error(`HTTP Error ${res.status}`);
-      }
-
-      const data = await res.json();
-      setCashboxes(data);
-    } catch (error) {
-      console.error("Cashboxes Error:", error);
-    }
-  };
 
   const getPreviousDate = (dateString) => {
     const date = new Date(`${dateString}T00:00:00`);

@@ -29,6 +29,12 @@ test("concurrent writes share a request and lost responses reuse the idempotency
     assert.equal(calls.at(-1).key, retryKey);
     await apiFetch("/api/transactions", options);
     assert.notEqual(calls.at(-1).key, retryKey);
+    for (const route of ["/api/treasury/entries", "/api/treasury/accounts"]) {
+      const before = calls.length;
+      await Promise.all([apiFetch(route, options), apiFetch(route, options)]);
+      assert.equal(calls.length, before + 1);
+      assert.ok(calls.at(-1).key);
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

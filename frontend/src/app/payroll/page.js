@@ -1,5 +1,7 @@
 "use client";
 
+import { useSessionRole } from "../../components/AccessGate";
+
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Sidebar from "../../components/Sidebar";
@@ -39,8 +41,8 @@ const topTotals = rows => Object.fromEntries(numericFields.map(k => [k, Math.rou
 
 export default function PayrollPage() {
   const router = useRouter();
-  const [role, setRole] = useState("");
-  const [tab, setTab] = useState("import");
+  const role = useSessionRole();
+  const [tab, setTab] = useState(role === "ACCOUNTANT" ? "monthly" : "import");
   const [month, setMonth] = useState(monthNow());
   const [year, setYear] = useState(String(yearNow()));
   const [fileName, setFileName] = useState("");
@@ -72,9 +74,8 @@ export default function PayrollPage() {
     if (!response.ok) throw new Error(data.message || "تعذر تنفيذ الطلب");
     return data;
   }
-  async function loadMonths(nextYear = year) {
-    const response = await jsonFetch(`/api/payroll/months?year=${nextYear}`);
-    setMonths(response.months || []);
+  function loadMonths(nextYear = year) {
+    return jsonFetch(`/api/payroll/months?year=${nextYear}`).then(response => setMonths(response.months || []));
   }
   async function loadMonthly(chosen = selectedMonth) {
     if (!chosen) return;
@@ -100,8 +101,6 @@ export default function PayrollPage() {
     let user = {};
     try { user = JSON.parse(localStorage.getItem("user") || "{}"); } catch {}
     if (!["CEO", "MANAGER", "ACCOUNTANT"].includes(user.role)) { router.replace("/dashboard"); return; }
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRole(user.role);
     loadMonths(String(yearNow())).catch(e => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
@@ -353,16 +352,16 @@ export default function PayrollPage() {
     <Sidebar />
     <main className="cb-main payroll-root">
       <div className="payroll-toolbar no-print">
-        <div><h1>رواتب العمال</h1><p>استيراد الرواتب الشهرية وحفظها والتقارير السنوية — مستقل عن أرصدة الصندوق</p></div>
+        <div><h1>رواتب العمال</h1><p>{canSave ? "استيراد الرواتب الشهرية وحفظها والتقارير السنوية" : "عرض تقارير الرواتب الشهرية والسنوية"} — مستقل عن أرصدة الصندوق</p></div>
         <div className="payroll-toolbar-actions">
-          <button className={tab === "import" ? "active" : ""} onClick={() => { setTab("import"); setError(""); }}>استيراد Excel</button>
+          {canSave && <button className={tab === "import" ? "active" : ""} onClick={() => { setTab("import"); setError(""); }}>استيراد Excel</button>}
           <button className={tab === "monthly" ? "active" : ""} onClick={() => { setTab("monthly"); setError(""); }}>التقرير الشهري</button>
           <button className={tab === "annual" ? "active" : ""} onClick={() => loadAnnual()}>التقرير السنوي</button>
         </div>
       </div>
       {error && <div className="payroll-alert error no-print" role="alert">{error}</div>}
       {message && <div className="payroll-alert success no-print" role="status">{message}</div>}
-      {tab === "import" && <section className="payroll-card no-print">
+      {canSave && tab === "import" && <section className="payroll-card no-print">
         <div className="payroll-card-head"><h2>{replacing ? `تعديل رواتب ${monthLabel(month)}` : "رفع رواتب العمال"}</h2><span>الخطوة 1 — تحديد الشهر وملف Excel</span></div>
         <div className="payroll-input-grid">
           <label>شهر الرواتب<input type="month" value={month} onChange={e => { changeMonth(e.target.value); setReplacing(false); }} /></label>

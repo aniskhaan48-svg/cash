@@ -4,7 +4,7 @@ const pendingWrites = new Map();
 function sendRequest(path, options, headers) {
   const method = (options.method || "GET").toUpperCase();
   const protectedWrite = ["POST", "PUT", "DELETE"].includes(method) &&
-    /^\/api\/(transactions|opening-balances|inventory)(\/|$)/.test(path);
+    /^\/api\/(transactions|opening-balances|inventory|treasury)(\/|$)/.test(path);
   if (!protectedWrite) return fetch(apiUrl(path), { ...options, headers, cache: "no-store" });
 
   // Keep the same key after a lost response so retrying the unchanged form

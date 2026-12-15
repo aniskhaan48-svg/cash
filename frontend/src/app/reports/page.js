@@ -8,60 +8,40 @@ export default function ReportsPage() {
   const [data, setData] = useState(null);
   const [cashboxes, setCashboxes] = useState([]);
   const [selectedCashbox, setSelectedCashbox] = useState("all");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [exportingPDF, setExportingPDF] = useState(false);
 
   const reportRef = useRef(null);
 
   useEffect(() => {
-    loadCashboxes();
+    apiFetch("/api/cashboxes")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
+        setCashboxes(await res.json());
+      })
+      .catch((error) => console.error("Cashboxes Error:", error));
   }, []);
 
   useEffect(() => {
-    loadDashboard();
+    const controller = new AbortController();
+    const url = selectedCashbox === "all"
+      ? "/api/dashboard"
+      : `/api/dashboard?cashboxId=${selectedCashbox}`;
+    apiFetch(url, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP Error ${res.status}`);
+        const result = await res.json();
+        if (!controller.signal.aborted) setData(result);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) console.error("Dashboard Error:", error);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [selectedCashbox]);
-
-  const loadCashboxes = async () => {
-    try {
-      const res = await apiFetch(
-        "/api/cashboxes"
-      );
-
-      if (!res.ok) {
-        throw new Error(`HTTP Error ${res.status}`);
-      }
-
-      const result = await res.json();
-      setCashboxes(result);
-    } catch (error) {
-      console.error("Cashboxes Error:", error);
-    }
-  };
-
-  const loadDashboard = async () => {
-    try {
-      setLoading(true);
-
-      const url =
-        selectedCashbox === "all"
-          ? "/api/dashboard"
-          : `/api/dashboard?cashboxId=${selectedCashbox}`;
-
-      const res = await apiFetch(url);
-
-      if (!res.ok) {
-        throw new Error(`HTTP Error ${res.status}`);
-      }
-
-      const result = await res.json();
-      setData(result);
-    } catch (error) {
-      console.error("Dashboard Error:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const getSelectedCashboxName = () => {
     if (selectedCashbox === "all") {
@@ -330,7 +310,7 @@ export default function ReportsPage() {
   if (!data) {
     return (
       <div className="p-10 text-center">
-        جاري تحميل التقرير...
+        {loading ? "جاري تحميل التقرير..." : "تعذر تحميل التقرير، أعد تحميل الصفحة للمحاولة مجددًا."}
       </div>
     );
   }
@@ -354,11 +334,11 @@ export default function ReportsPage() {
 
           <select
             value={selectedCashbox}
-            onChange={(e) =>
-              setSelectedCashbox(
-                e.target.value
-              )
-            }
+            onChange={(event) => {
+              setLoading(true);
+              setData(null);
+              setSelectedCashbox(event.target.value);
+            }}
             className="w-full border rounded-lg p-4 text-lg"
           >
             <option value="all">

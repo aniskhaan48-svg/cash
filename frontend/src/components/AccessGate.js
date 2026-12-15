@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 const isAllowed = (role, pathname) => {
@@ -16,7 +16,9 @@ const isAllowed = (role, pathname) => {
     return (
       pathname.startsWith("/transactions") ||
       pathname.startsWith("/reports") ||
-      pathname.startsWith("/cashbox-statement")
+      pathname.startsWith("/cashbox-statement") ||
+      pathname.startsWith("/treasury") ||
+      pathname === "/payroll"
     );
   }
 
@@ -27,46 +29,34 @@ const isAllowed = (role, pathname) => {
   return false;
 };
 
+const RoleContext = createContext("");
+export const useSessionRole = () => useContext(RoleContext);
+
+function subscribe(listener) {
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
+}
+
+function readRole() {
+  try {
+    if (!localStorage.getItem("token")) return "";
+    return JSON.parse(localStorage.getItem("user") || "{}")?.role || "";
+  } catch {
+    return "";
+  }
+}
+
 export default function AccessGate({ children }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [ready, setReady] = useState(pathname === "/login");
+  const role = useSyncExternalStore(subscribe, readRole, () => null);
+  const publicPage = pathname === "/" || pathname === "/login";
+  const allowed = publicPage || (role && isAllowed(role, pathname));
 
   useEffect(() => {
-    if (pathname === "/login") {
-      setReady(true);
-      return;
-    }
+    if (role !== null && !allowed) router.replace(role ? "/dashboard" : "/login");
+  }, [allowed, role, router]);
 
-    if (pathname === "/") {
-      setReady(true);
-      return;
-    }
-
-    let user = {};
-    try {
-      user = JSON.parse(localStorage.getItem("user") || "{}");
-    } catch {}
-    const token = localStorage.getItem("token");
-
-    if (!token || !user.role) {
-      setReady(false);
-      router.replace("/login");
-      return;
-    }
-
-    if (!isAllowed(user.role, pathname)) {
-      setReady(false);
-      router.replace("/dashboard");
-      return;
-    }
-
-    setReady(true);
-  }, [pathname, router]);
-
-  if (!ready) {
-    return <div className="cb-loading">جاري التحقق من الصلاحية...</div>;
-  }
-
-  return children;
+  if (!allowed) return <div className="cb-loading">جاري التحقق من الصلاحية...</div>;
+  return <RoleContext.Provider value={role}>{children}</RoleContext.Provider>;
 }

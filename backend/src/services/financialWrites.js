@@ -12,10 +12,14 @@ function positiveId(value) {
   return id;
 }
 
+function businessTodayKey() {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(new Date());
+}
+
 function dateOnly(value) {
-  const key = value || new Date().toISOString().slice(0, 10);
+  const key = value ?? businessTodayKey();
   const date = new Date(`${key}T00:00:00.000Z`);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== key) {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(key) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== key) {
     throw inputError("التاريخ غير صحيح");
   }
   return date;
@@ -42,7 +46,7 @@ async function financialWrite(req, scope, locks, work) {
   const fingerprint = createHash("sha256").update(JSON.stringify({ scope, body: req.body })).digest("hex");
   const userId = positiveId(req.user.id);
   const resources = [...new Set(locks.map(({ table, id }) => {
-    if (!["cashboxes", "items"].includes(table)) throw new Error("Unsupported lock table");
+    if (!["cashboxes", "items", "treasury_accounts", "treasury_entries"].includes(table)) throw new Error("Unsupported lock table");
     return `${table}:${positiveId(id)}`;
   }))].sort((a, b) => {
     const [aTable, aId] = a.split(":");
@@ -93,4 +97,4 @@ async function financialWrite(req, scope, locks, work) {
   }
 }
 
-module.exports = { financialWrite, inputError, positiveId, dateOnly, moneyCents, moneyString };
+module.exports = { financialWrite, inputError, positiveId, dateOnly, businessTodayKey, moneyCents, moneyString };

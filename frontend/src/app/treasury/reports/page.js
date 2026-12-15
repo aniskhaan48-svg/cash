@@ -1,5 +1,6 @@
 "use client";
 
+import InventoryQuantity from "../../../components/InventoryQuantity";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Sidebar from "../../../components/Sidebar";
@@ -34,25 +35,21 @@ export default function TreasuryReportsPage() {
   const [to, setTo] = useState(todayKey());
   const [entity, setEntity] = useState("ALL");
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
-  const loadReport = async (override = null) => {
+  const loadReport = (override = null) => {
     const nextFrom = override?.from || from;
     const nextTo = override?.to || to;
     const nextEntity = override?.entity || entity;
-    setLoading(true);
-    setMessage("");
-    try {
-      const response = await apiFetch(`/api/treasury/report?from=${nextFrom}&to=${nextTo}&entity=${nextEntity}`);
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || "تعذر تحميل التقرير");
-      setData(result);
-    } catch (error) {
-      setMessage(error.message || "تعذر تحميل التقرير");
-    } finally {
-      setLoading(false);
-    }
+    return apiFetch(`/api/treasury/report?from=${nextFrom}&to=${nextTo}&entity=${nextEntity}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || "تعذر تحميل التقرير");
+        setData(result);
+      })
+      .catch((error) => setMessage(error.message || "تعذر تحميل التقرير"))
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -66,6 +63,12 @@ export default function TreasuryReportsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
+  const refreshReport = (override) => {
+    setLoading(true);
+    setMessage("");
+    loadReport(override);
+  };
+
   const quickPeriod = (period) => {
     const now = new Date();
     let start = new Date(now);
@@ -76,7 +79,7 @@ export default function TreasuryReportsPage() {
     const nextTo = dateKey(now);
     setFrom(nextFrom);
     setTo(nextTo);
-    loadReport({ from: nextFrom, to: nextTo, entity });
+    refreshReport({ from: nextFrom, to: nextTo, entity });
   };
 
   const printReport = (mode) => {
@@ -169,7 +172,7 @@ export default function TreasuryReportsPage() {
             <div><label className="block mb-2 font-bold">من</label><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-full border rounded-lg p-3" /></div>
             <div><label className="block mb-2 font-bold">إلى</label><input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-full border rounded-lg p-3" /></div>
             <div><label className="block mb-2 font-bold">الجهة</label><select value={entity} onChange={(e) => setEntity(e.target.value)} className="w-full border rounded-lg p-3"><option value="ALL">تولان + الملقا</option><option value="TOLAN">تولان فقط</option><option value="ALMALQA">الملقا فقط</option></select></div>
-            <button onClick={() => loadReport()} disabled={loading} className="rounded-lg bg-[#c28b2c] text-white font-bold px-8 py-3">{loading ? "جاري التجهيز..." : "إنشاء التقرير"}</button>
+            <button onClick={() => refreshReport()} disabled={loading} className="rounded-lg bg-[#c28b2c] text-white font-bold px-8 py-3">{loading ? "جاري التجهيز..." : "إنشاء التقرير"}</button>
           </div>
           {message && <div className="mt-4 rounded-lg bg-red-50 text-red-700 p-3 font-bold">{message}</div>}
         </div></section>
@@ -246,7 +249,7 @@ export default function TreasuryReportsPage() {
                   </div>
                   <h2 className="inventory-title">المخزون</h2>
                   <div className="cb-exec-inventory">
-                    {(data.inventory || []).slice(0, 4).map((item) => <div key={item.id}><span>{item.name}</span><strong>{Number(item.closingStock || 0).toLocaleString("en-US")} {item.unit}</strong></div>)}
+                    {(data.inventory || []).slice(0, 4).map((item) => <div key={item.id}><span>{item.name}</span><strong><InventoryQuantity value={item.closingStock} unit={item.unit} /></strong></div>)}
                   </div>
                 </section>
               </div>
@@ -308,7 +311,7 @@ export default function TreasuryReportsPage() {
               </tbody></table></div>
             </div></section>
 
-            <section className="cb-panel"><div className="cb-panel-body"><div className="cb-panel-head"><div><h2 className="cb-panel-title">ملخص المخزون حتى نهاية الفترة</h2><p className="cb-panel-subtitle">الكروت والأساور حسب الحركات المسجلة في المستودع</p></div></div><div className="grid grid-cols-1 md:grid-cols-3 gap-3">{(data.inventory || []).map((item) => <div key={item.id} className="rounded-xl bg-[#f7f3e9] p-4"><div className="text-sm text-gray-500">{item.name}</div><div className="text-2xl font-bold mt-1">{Number(item.closingStock || 0).toLocaleString("en-US")} {item.unit}</div></div>)}</div></div></section>
+            <section className="cb-panel"><div className="cb-panel-body"><div className="cb-panel-head"><div><h2 className="cb-panel-title">ملخص المخزون حتى نهاية الفترة</h2><p className="cb-panel-subtitle">الكروت والأساور حسب الحركات المسجلة في المستودع</p></div></div><div className="grid grid-cols-1 md:grid-cols-3 gap-3">{(data.inventory || []).map((item) => <div key={item.id} className="rounded-xl bg-[#f7f3e9] p-4"><div className="text-sm text-gray-500">{item.name}</div><div className="text-2xl font-bold mt-1"><InventoryQuantity value={item.closingStock} unit={item.unit} /></div></div>)}</div></div></section>
           </div>
           </>
         )}

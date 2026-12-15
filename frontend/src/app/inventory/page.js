@@ -1,11 +1,10 @@
 "use client";
 
+import InventoryQuantity from "../../components/InventoryQuantity";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import Sidebar from "../../components/Sidebar";
 import { apiFetch } from "../../lib/api";
-
-const formatQty = (value) => Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
 
 function InventoryIcon() {
   return (
@@ -21,9 +20,7 @@ export default function InventoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const loadItems = () => {
-    setLoading(true);
-    setError("");
+  useEffect(() => {
     apiFetch("/api/inventory/stock")
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -35,10 +32,6 @@ export default function InventoryPage() {
         setError("تعذر تحميل بيانات المخزون");
       })
       .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    loadItems();
   }, []);
 
   return (
@@ -73,7 +66,7 @@ export default function InventoryPage() {
                   </div>
                   <div className="cb-warehouse-item-icon"><InventoryIcon /></div>
                 </div>
-                <div className="cb-warehouse-stock-number">{formatQty(item.stock)} <small>{item.unit}</small></div>
+                <div className="cb-warehouse-stock-number"><InventoryQuantity value={item.stock} unit={item.unit} /></div>
                 <div className="cb-current-stock-caption">الرصيد المتاح الآن</div>
               </article>
             ))}

@@ -1,5 +1,6 @@
 "use client";
 
+import InventoryQuantity from "../../../components/InventoryQuantity";
 import { useEffect, useState } from "react";
 import Sidebar from "../../../components/Sidebar";
 import { apiFetch } from "../../../lib/api";
@@ -102,7 +103,7 @@ export default function ConsumptionPage() {
                 <div key={item.id} className="cb-inventory-entry-row">
                   <div>
                     <strong>{item.name}</strong>
-                    <small>المتاح: {Number(item.stock || 0).toLocaleString("en-US")} {item.unit}</small>
+                    <small>المتاح: <InventoryQuantity value={item.stock} unit={item.unit} /></small>
                   </div>
                   <input
                     type="number"

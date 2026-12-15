@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSessionRole } from "./AccessGate";
 import { usePathname, useRouter } from "next/navigation";
 
 const Icon = ({ name }) => {
@@ -47,24 +47,8 @@ const NavLink = ({ href, icon, children }) => {
 };
 
 export default function Sidebar() {
-  const [role, setRole] = useState("");
-  const pathname = usePathname();
+  const role = useSessionRole();
   const router = useRouter();
-
-  useEffect(() => {
-    const user = JSON.parse(localStorage.getItem("user") || "{}");
-    const nextRole = user.role || "";
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRole(nextRole);
-
-    if (
-      nextRole === "STORE_KEEPER" &&
-      pathname !== "/dashboard" &&
-      !pathname.startsWith("/inventory")
-    ) {
-      router.replace("/dashboard");
-    }
-  }, [pathname, router]);
 
   const logout = () => {
     localStorage.removeItem("token");

@@ -19,22 +19,17 @@ export default function TreasuryAdvancesPage() {
   const [to, setTo] = useState(todayKey());
   const [entity, setEntity] = useState("ALL");
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
-  const load = async () => {
-    setLoading(true);
-    setMessage("");
-    try {
-      const response = await apiFetch(`/api/treasury/advances?to=${to}&entity=${entity}`);
+  const load = () => {
+    return apiFetch(`/api/treasury/advances?to=${to}&entity=${entity}`).then(async (response) => {
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "تعذر تحميل العهد");
       setData(result);
-    } catch (error) {
+    }).catch((error) => {
       setMessage(error.message || "تعذر تحميل العهد");
-    } finally {
-      setLoading(false);
-    }
+    }).finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -58,7 +53,7 @@ export default function TreasuryAdvancesPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <div><label className="block mb-2 font-bold">حتى تاريخ</label><input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-full border rounded-lg p-3" /></div>
             <div><label className="block mb-2 font-bold">الجهة</label><select value={entity} onChange={(e) => setEntity(e.target.value)} className="w-full border rounded-lg p-3"><option value="ALL">تولان + الملقا</option><option value="TOLAN">تولان</option><option value="ALMALQA">الملقا</option></select></div>
-            <button onClick={load} disabled={loading} className="rounded-lg bg-[#c28b2c] text-white font-bold px-7 py-3">{loading ? "جاري التحميل..." : "عرض"}</button>
+            <button onClick={() => { setLoading(true); setMessage(""); load(); }} disabled={loading} className="rounded-lg bg-[#c28b2c] text-white font-bold px-7 py-3">{loading ? "جاري التحميل..." : "عرض"}</button>
           </div>
           {message && <div className="mt-4 rounded-lg bg-red-50 text-red-700 p-3 font-bold">{message}</div>}
         </div></section>

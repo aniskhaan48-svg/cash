@@ -24,12 +24,11 @@ export default function UsersPage() {
   const [passwordUser, setPasswordUser] = useState(null);
   const [newPassword, setNewPassword] = useState("");
 
-  const loadUsers = async () => {
-    const response = await apiFetch("/api/users");
+  const loadUsers = () => apiFetch("/api/users").then(async (response) => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || "تعذر تحميل المستخدمين");
     setUsers(Array.isArray(data) ? data : []);
-  };
+  });
 
   useEffect(() => {
     let user = {};

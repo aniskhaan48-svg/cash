@@ -5,10 +5,10 @@ const {
   getDeletedTransactionIds,
   getOpeningBalance,
   isOnOrAfterOpening,
-  toPlainJson,
   writeAudit,
 } = require("../services/cashboxLedger");
 
+const { financialWrite, inputError, positiveId, dateOnly, businessTodayKey, moneyCents, moneyString } = require("../services/financialWrites");
 const router = express.Router();
 
 const ENTITIES = new Set(["TOLAN", "ALMALQA"]);
@@ -38,18 +38,12 @@ function dateKey(value) {
 }
 
 function parseDate(value, fallback = null) {
-  const key = /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : fallback;
-  if (!key) return null;
-  return new Date(`${key}T00:00:00.000Z`);
+  if (value == null && fallback == null) return null;
+  return dateOnly(value ?? fallback);
 }
 
-function businessTodayKey() {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Riyadh",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+function addMoney(left, right) {
+  return Number(moneyString(moneyCents(left) + moneyCents(right)));
 }
 
 function entityLabel(code) {
@@ -105,7 +99,7 @@ function serializeEntry(entry) {
     created_by_name: entry.user?.full_name || entry.user?.username || "",
     created_at: entry.created_at,
     updated_at: entry.updated_at,
-    total_amount: lines.reduce((sum, line) => sum + Number(line.amount || 0), 0),
+    total_amount: lines.reduce((sum, line) => addMoney(sum, line.amount), 0),
     lines,
   };
 }
@@ -139,11 +133,11 @@ async function getAccountsWithBalances(asOf = null) {
       const amount = Number(line.amount || 0);
       if (line.source_account_id) {
         const source = accountMap.get(String(line.source_account_id));
-        if (source && (!source.openingDate || entryKey >= source.openingDate)) source.balance -= amount;
+        if (source && (!source.openingDate || entryKey >= source.openingDate)) source.balance = addMoney(source.balance, -amount);
       }
       if (line.destination_account_id) {
         const destination = accountMap.get(String(line.destination_account_id));
-        if (destination && (!destination.openingDate || entryKey >= destination.openingDate)) destination.balance += amount;
+        if (destination && (!destination.openingDate || entryKey >= destination.openingDate)) destination.balance = addMoney(destination.balance, amount);
       }
     }
   }
@@ -151,11 +145,12 @@ async function getAccountsWithBalances(asOf = null) {
   return accounts.map((account) => serializeAccount(account, accountMap.get(String(account.id))?.balance || 0));
 }
 
-async function normalizeLines(lines, movementType) {
+async function normalizeLines(lines, movementType, entryDate, tx) {
   if (!Array.isArray(lines) || lines.length === 0) {
     return { error: "أضف سطرًا واحدًا على الأقل للحركة" };
   }
 
+  if (lines.some(line => !line || typeof line !== "object")) return { error: "سطر الحركة غير صالح" };
   const accountIds = new Set();
   lines.forEach((line) => {
     if (line.source_account_id) accountIds.add(String(line.source_account_id));
@@ -163,8 +158,8 @@ async function normalizeLines(lines, movementType) {
   });
 
   const accounts = accountIds.size
-    ? await prisma.treasury_accounts.findMany({
-        where: { id: { in: [...accountIds].map((id) => BigInt(id)) } },
+    ? await tx.treasury_accounts.findMany({
+        where: { id: { in: [...accountIds].map(positiveId) } },
       })
     : [];
   const accountMap = new Map(accounts.map((account) => [String(account.id), account]));
@@ -172,17 +167,23 @@ async function normalizeLines(lines, movementType) {
   const normalized = [];
   for (const line of lines) {
     const entity = String(line.entity_code || "").toUpperCase();
-    const amount = Number(line.amount);
+    const amount = moneyString(moneyCents(line.amount));
     const sourceId = line.source_account_id ? String(line.source_account_id) : null;
     const destinationId = line.destination_account_id ? String(line.destination_account_id) : null;
     const source = sourceId ? accountMap.get(sourceId) : null;
     const destination = destinationId ? accountMap.get(destinationId) : null;
 
     if (!ENTITIES.has(entity)) return { error: "اختر الجهة: تولان أو الملقا لكل سطر" };
-    if (!Number.isFinite(amount) || amount <= 0) return { error: "المبلغ يجب أن يكون أكبر من صفر" };
+    if (Number(amount) <= 0) return { error: "المبلغ يجب أن يكون أكبر من صفر" };
     if (sourceId && (!source || source.is_active === false)) return { error: "الحساب المصدر غير صالح" };
     if (destinationId && (!destination || destination.is_active === false)) return { error: "الحساب المستلم غير صالح" };
 
+    if ([source, destination].some(account => account && account.opening_date > entryDate)) {
+      return { error: "تاريخ الحركة يسبق تاريخ افتتاح الحساب" };
+    }
+    if ((SOURCE_REQUIRED.has(movementType) && destination) || (DESTINATION_REQUIRED.has(movementType) && source)) {
+      return { error: "لا يمكن اختيار حسابين إلا في التحويل" };
+    }
     if (SOURCE_REQUIRED.has(movementType)) {
       if (!source) return { error: "اختر الحساب المصدر" };
       if (source.entity_code !== entity) return { error: "الحساب المصدر يجب أن يتبع نفس الجهة المختارة" };
@@ -215,7 +216,7 @@ async function normalizeLines(lines, movementType) {
   return { data: normalized };
 }
 
-async function validateEntryPayload(payload) {
+async function validateEntryPayload(payload, tx) {
   const movementType = String(payload.movement_type || "").toUpperCase();
   if (!MOVEMENT_TYPES.has(movementType)) return { error: "نوع الحركة غير صحيح" };
 
@@ -230,7 +231,7 @@ async function validateEntryPayload(payload) {
     return { error: "اكتب اسم المورد" };
   }
 
-  const categoryId = payload.category_id ? BigInt(payload.category_id) : null;
+  const categoryId = payload.category_id ? positiveId(payload.category_id) : null;
   const expenseTypes = new Set(["EXPENSE", "SUPPLIER_PAYMENT", "ADVANCE_SETTLEMENT"]);
   const incomeTypes = new Set(["BANK_IN", "OTHER_IN"]);
   const categoryRequired = expenseTypes.has(movementType) || incomeTypes.has(movementType);
@@ -240,13 +241,13 @@ async function validateEntryPayload(payload) {
   }
 
   if (categoryId) {
-    const category = await prisma.categories.findUnique({ where: { id: categoryId } });
+    const category = await tx.categories.findUnique({ where: { id: categoryId } });
     if (!category || category.is_active === false) return { error: "الحساب المحاسبي غير صالح" };
     if (expenseTypes.has(movementType) && category.type !== "EXPENSE") return { error: "اختر حسابًا من المصروفات أو الأصول" };
     if (incomeTypes.has(movementType) && category.type !== "INCOME") return { error: "اختر حسابًا من الإيرادات" };
   }
 
-  const lineResult = await normalizeLines(payload.lines, movementType);
+  const lineResult = await normalizeLines(payload.lines, movementType, entryDate, tx);
   if (lineResult.error) return lineResult;
 
   return {
@@ -266,103 +267,62 @@ router.get("/accounts", async (req, res) => {
     const accounts = await getAccountsWithBalances(req.query.asOf || null);
     return res.json(accounts);
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Treasury Accounts Error:", error);
     return res.status(500).json({ message: "تعذر تحميل حسابات الخزينة" });
   }
 });
 
-router.post("/accounts", authorize("CEO", "MANAGER"), async (req, res) => {
+async function saveAccount(req, res) {
   try {
+    const id = req.params.id ? positiveId(req.params.id) : null;
     const entity = String(req.body.entity_code || "").toUpperCase();
     const name = String(req.body.name_ar || "").trim();
     const accountType = String(req.body.account_type || "BANK").toUpperCase();
-    const openingBalance = Number(req.body.opening_balance || 0);
-    const openingDate = parseDate(req.body.opening_date, businessTodayKey());
-
-    if (!ENTITIES.has(entity) || !name || !ACCOUNT_TYPES.has(accountType) || !Number.isFinite(openingBalance) || !openingDate) {
-      return res.status(400).json({ message: "بيانات الحساب غير صحيحة" });
+    const openingBalance = moneyString(moneyCents(req.body.opening_balance ?? 0));
+    const openingDate = parseDate(req.body.opening_date, id ? null : businessTodayKey());
+    if (!ENTITIES.has(entity) || !name || !ACCOUNT_TYPES.has(accountType) || !openingDate) {
+      throw inputError("بيانات الحساب غير صحيحة");
     }
 
-    const account = await prisma.treasury_accounts.create({
-      data: {
-        entity_code: entity,
-        name_ar: name,
-        account_type: accountType,
-        opening_balance: openingBalance,
-        opening_date: openingDate,
-        is_active: true,
-      },
-    });
-
-    await writeAudit({
-      userId: req.user.id,
-      action: "CREATE",
-      tableName: "treasury_accounts",
-      recordId: account.id,
-      newValues: toPlainJson(account),
-    });
-
-    return res.status(201).json({ message: "تم إنشاء الحساب", account: serializeAccount(account, openingBalance) });
-  } catch (error) {
-    console.error("Create Treasury Account Error:", error);
-    return res.status(500).json({ message: "تعذر إنشاء الحساب" });
-  }
-});
-
-router.put("/accounts/:id", authorize("CEO", "MANAGER"), async (req, res) => {
-  try {
-    const id = BigInt(req.params.id);
-    const existing = await prisma.treasury_accounts.findUnique({ where: { id } });
-    if (!existing) return res.status(404).json({ message: "الحساب غير موجود" });
-
-    const entity = String(req.body.entity_code || "").toUpperCase();
-    const name = String(req.body.name_ar || "").trim();
-    const accountType = String(req.body.account_type || "BANK").toUpperCase();
-    const openingBalance = Number(req.body.opening_balance || 0);
-    const openingDate = parseDate(req.body.opening_date);
-    const isActive = typeof req.body.is_active === "boolean" ? req.body.is_active : true;
-
-    if (!ENTITIES.has(entity) || !name || !ACCOUNT_TYPES.has(accountType) || !Number.isFinite(openingBalance) || !openingDate) {
-      return res.status(400).json({ message: "بيانات الحساب غير صحيحة" });
-    }
-
-    if (entity !== existing.entity_code) {
-      const usedLines = await prisma.treasury_entry_lines.count({
-        where: { OR: [{ source_account_id: id }, { destination_account_id: id }] },
-      });
-      if (usedLines > 0) {
-        return res.status(400).json({ message: "لا يمكن تغيير جهة حساب لديه حركات سابقة. أنشئ حسابًا جديدًا للجهة الصحيحة." });
+    const locks = id ? [{ table: "treasury_accounts", id }] : [];
+    const result = await financialWrite(req, `treasury:accounts:${id || "create"}`, locks, async (tx) => {
+      const existing = id ? await tx.treasury_accounts.findUnique({ where: { id } }) : null;
+      if (id && !existing) throw inputError("الحساب غير موجود", 404);
+      if (existing && (entity !== existing.entity_code || openingDate > existing.opening_date)) {
+        const used = await tx.treasury_entry_lines.findFirst({
+          where: {
+            OR: [{ source_account_id: id }, { destination_account_id: id }],
+            entry: { is_deleted: false, ...(entity === existing.entity_code ? { entry_date: { lt: openingDate } } : {}) },
+          },
+        });
+        if (used) throw inputError("تغيير الجهة أو تاريخ الافتتاح يتعارض مع حركات الحساب");
       }
-    }
-
-    const updated = await prisma.treasury_accounts.update({
-      where: { id },
-      data: {
-        entity_code: entity,
-        name_ar: name,
-        account_type: accountType,
-        opening_balance: openingBalance,
-        opening_date: openingDate,
-        is_active: isActive,
-        updated_at: new Date(),
-      },
+      const data = {
+        entity_code: entity, name_ar: name, account_type: accountType,
+        opening_balance: openingBalance, opening_date: openingDate,
+        is_active: typeof req.body.is_active === "boolean" ? req.body.is_active : (existing?.is_active ?? true),
+      };
+      const account = id
+        ? await tx.treasury_accounts.update({ where: { id }, data: { ...data, updated_at: new Date() } })
+        : await tx.treasury_accounts.create({ data });
+      await writeAudit({
+        userId: req.user.id, action: id ? "UPDATE" : "CREATE", tableName: "treasury_accounts",
+        recordId: account.id, oldValues: existing, newValues: account,
+      }, tx);
+      return id
+        ? { status: 200, body: { message: "تم تحديث الحساب" } }
+        : { status: 201, body: { message: "تم إنشاء الحساب", account: serializeAccount(account, openingBalance) } };
     });
-
-    await writeAudit({
-      userId: req.user.id,
-      action: "UPDATE",
-      tableName: "treasury_accounts",
-      recordId: id,
-      oldValues: toPlainJson(existing),
-      newValues: toPlainJson(updated),
-    });
-
-    return res.json({ message: "تم تحديث الحساب" });
+    return res.status(result.status).json(result.body);
   } catch (error) {
-    console.error("Update Treasury Account Error:", error);
-    return res.status(500).json({ message: "تعذر تحديث الحساب" });
+    if (!error.status) console.error("Treasury account write failed:", error);
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "تعذر حفظ الحساب" });
   }
-});
+}
+
+router.post("/accounts", authorize("CEO", "MANAGER"), saveAccount);
+router.put("/accounts/:id", authorize("CEO", "MANAGER"), saveAccount);
 
 router.get("/entries", async (req, res) => {
   try {
@@ -370,10 +330,19 @@ router.get("/entries", async (req, res) => {
     const from = parseDate(req.query.from || "2000-01-01", "2000-01-01");
     const to = parseDate(req.query.to || today, today);
     const entity = String(req.query.entity || "ALL").toUpperCase();
-    const limit = Math.min(Math.max(Number(req.query.limit || 150), 1), 500);
+    const limit = Number(req.query.limit ?? 150);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500 || from > to) {
+      return res.status(400).json({ message: "تحقق من فترة التقرير وعدد الحركات" });
+    }
+    if (entity !== "ALL" && !ENTITIES.has(entity)) return res.status(400).json({ message: "الجهة غير صحيحة" });
 
     const entries = await prisma.treasury_entries.findMany({
-      where: { is_deleted: false, entry_date: { gte: from, lte: to } },
+      where: {
+        is_deleted: false, entry_date: { gte: from, lte: to },
+        ...(entity === "ALL" ? {} : { lines: { some: { OR: [
+          { entity_code: entity }, { source_account: { entity_code: entity } }, { destination_account: { entity_code: entity } },
+        ] } } }),
+      },
       include: {
         user: { select: { full_name: true, username: true } },
         category: true,
@@ -388,125 +357,69 @@ router.get("/entries", async (req, res) => {
       take: limit,
     });
 
-    const rows = entries
-      .map(serializeEntry)
-      .filter((entry) => {
-        if (entity === "ALL") return true;
-        return entry.lines.some(
-          (line) => line.entity_code === entity || line.source_entity === entity || line.destination_entity === entity
-        );
-      });
-
-    return res.json(rows);
+    return res.json(entries.map(serializeEntry));
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Treasury Entries Error:", error);
     return res.status(500).json({ message: "تعذر تحميل الحركات" });
   }
 });
 
-router.post("/entries", async (req, res) => {
+async function saveEntry(req, res, action) {
   try {
-    const validated = await validateEntryPayload(req.body);
-    if (validated.error) return res.status(400).json({ message: validated.error });
-
-    const entry = await prisma.treasury_entries.create({
-      data: {
-        entry_date: validated.data.entry_date,
-        movement_type: validated.data.movement_type,
-        beneficiary: validated.data.beneficiary,
-        description: validated.data.description,
-        category_id: validated.data.category_id,
-        created_by: BigInt(req.user.id),
-        lines: { create: validated.data.lines },
-      },
-      include: { lines: true },
+    const id = action === "CREATE" ? null : positiveId(req.params.id);
+    const locks = id ? [{ table: "treasury_entries", id }] : [];
+    if (action !== "DELETE" && Array.isArray(req.body.lines)) {
+      for (const line of req.body.lines) {
+        for (const account of [line?.source_account_id, line?.destination_account_id]) {
+          if (account) locks.push({ table: "treasury_accounts", id: positiveId(account) });
+        }
+      }
+    }
+    const result = await financialWrite(req, `treasury:entries:${action}:${id || ""}`, locks, async (tx) => {
+      const existing = id ? await tx.treasury_entries.findUnique({ where: { id }, include: { lines: true } }) : null;
+      if (id && (!existing || existing.is_deleted)) throw inputError("الحركة غير موجودة", 404);
+      let saved;
+      if (action === "DELETE") {
+        saved = await tx.treasury_entries.update({
+          where: { id }, data: { is_deleted: true, updated_at: new Date() },
+        });
+      } else {
+        const validated = await validateEntryPayload(req.body, tx);
+        if (validated.error) throw inputError(validated.error);
+        const { lines, ...data } = validated.data;
+        saved = id
+          ? await tx.treasury_entries.update({
+              where: { id },
+              data: { ...data, updated_at: new Date(), lines: { deleteMany: {}, create: lines } },
+              include: { lines: true },
+            })
+          : await tx.treasury_entries.create({
+              data: { ...data, created_by: BigInt(req.user.id), lines: { create: lines } },
+              include: { lines: true },
+            });
+      }
+      await writeAudit({
+        userId: req.user.id, action, tableName: "treasury_entries", recordId: saved.id,
+        oldValues: existing, newValues: saved,
+      }, tx);
+      const message = {
+        CREATE: "تم حفظ الحركة بنجاح",
+        UPDATE: "تم تعديل الحركة بنجاح",
+        DELETE: "تم حذف الحركة مع الاحتفاظ بسجل المراجعة",
+      }[action];
+      return { status: id ? 200 : 201, body: { message, id: Number(saved.id) } };
     });
-
-    await writeAudit({
-      userId: req.user.id,
-      action: "CREATE",
-      tableName: "treasury_entries",
-      recordId: entry.id,
-      newValues: toPlainJson(entry),
-    });
-
-    return res.status(201).json({ message: "تم حفظ الحركة بنجاح", id: Number(entry.id) });
+    return res.status(result.status).json(result.body);
   } catch (error) {
-    console.error("Create Treasury Entry Error:", error);
-    return res.status(500).json({ message: "تعذر حفظ الحركة" });
+    if (!error.status) console.error("Treasury write failed:", error);
+    return res.status(error.status || 500).json({ message: error.status ? error.message : "تعذر تنفيذ حركة الخزينة" });
   }
-});
+}
 
-router.put("/entries/:id", authorize("CEO", "MANAGER"), async (req, res) => {
-  try {
-    const id = BigInt(req.params.id);
-    const existing = await prisma.treasury_entries.findUnique({ where: { id }, include: { lines: true } });
-    if (!existing || existing.is_deleted) return res.status(404).json({ message: "الحركة غير موجودة" });
-
-    const validated = await validateEntryPayload(req.body);
-    if (validated.error) return res.status(400).json({ message: validated.error });
-
-    await prisma.$transaction(async (tx) => {
-      await tx.treasury_entries.update({
-        where: { id },
-        data: {
-          entry_date: validated.data.entry_date,
-          movement_type: validated.data.movement_type,
-          beneficiary: validated.data.beneficiary,
-          description: validated.data.description,
-          category_id: validated.data.category_id,
-          updated_at: new Date(),
-        },
-      });
-      await tx.treasury_entry_lines.deleteMany({ where: { entry_id: id } });
-      await tx.treasury_entry_lines.createMany({
-        data: validated.data.lines.map((line) => ({ ...line, entry_id: id })),
-      });
-    });
-
-    const refreshed = await prisma.treasury_entries.findUnique({ where: { id }, include: { lines: true } });
-    await writeAudit({
-      userId: req.user.id,
-      action: "UPDATE",
-      tableName: "treasury_entries",
-      recordId: id,
-      oldValues: toPlainJson(existing),
-      newValues: toPlainJson(refreshed),
-    });
-
-    return res.json({ message: "تم تعديل الحركة بنجاح" });
-  } catch (error) {
-    console.error("Update Treasury Entry Error:", error);
-    return res.status(500).json({ message: "تعذر تعديل الحركة" });
-  }
-});
-
-router.delete("/entries/:id", authorize("CEO", "MANAGER"), async (req, res) => {
-  try {
-    const id = BigInt(req.params.id);
-    const existing = await prisma.treasury_entries.findUnique({ where: { id }, include: { lines: true } });
-    if (!existing || existing.is_deleted) return res.status(404).json({ message: "الحركة غير موجودة" });
-
-    const updated = await prisma.treasury_entries.update({
-      where: { id },
-      data: { is_deleted: true, updated_at: new Date() },
-    });
-
-    await writeAudit({
-      userId: req.user.id,
-      action: "DELETE",
-      tableName: "treasury_entries",
-      recordId: id,
-      oldValues: toPlainJson(existing),
-      newValues: toPlainJson(updated),
-    });
-
-    return res.json({ message: "تم حذف الحركة مع الاحتفاظ بسجل المراجعة" });
-  } catch (error) {
-    console.error("Delete Treasury Entry Error:", error);
-    return res.status(500).json({ message: "تعذر حذف الحركة" });
-  }
-});
+router.post("/entries", (req, res) => saveEntry(req, res, "CREATE"));
+router.put("/entries/:id", authorize("CEO", "MANAGER"), (req, res) => saveEntry(req, res, "UPDATE"));
+router.delete("/entries/:id", authorize("CEO", "MANAGER"), (req, res) => saveEntry(req, res, "DELETE"));
 
 async function buildAdvanceSummary({ to, entity = "ALL" }) {
   const toDate = parseDate(to, businessTodayKey());
@@ -540,10 +453,10 @@ async function buildAdvanceSummary({ to, entity = "ALL" }) {
       }
       const row = map.get(key);
       const amount = Number(line.amount || 0);
-      if (entry.movement_type === "ADVANCE") row.issued += amount;
-      if (entry.movement_type === "ADVANCE_RETURN") row.returned += amount;
-      if (entry.movement_type === "ADVANCE_SETTLEMENT") row.settled += amount;
-      row.outstanding = row.issued - row.returned - row.settled;
+      if (entry.movement_type === "ADVANCE") row.issued = addMoney(row.issued, amount);
+      if (entry.movement_type === "ADVANCE_RETURN") row.returned = addMoney(row.returned, amount);
+      if (entry.movement_type === "ADVANCE_SETTLEMENT") row.settled = addMoney(row.settled, amount);
+      row.outstanding = addMoney(addMoney(row.issued, -row.returned), -row.settled);
     }
   }
 
@@ -553,8 +466,9 @@ async function buildAdvanceSummary({ to, entity = "ALL" }) {
 router.get("/advances", async (req, res) => {
   try {
     const today = businessTodayKey();
-    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || "")) ? String(req.query.to) : today;
-    const entity = ENTITIES.has(String(req.query.entity || "").toUpperCase()) ? String(req.query.entity).toUpperCase() : "ALL";
+    const to = dateKey(dateOnly(req.query.to ?? today));
+    const entity = String(req.query.entity || "ALL").toUpperCase();
+    if (entity !== "ALL" && !ENTITIES.has(entity)) return res.status(400).json({ message: "الجهة غير صحيحة" });
     const rows = await buildAdvanceSummary({ to, entity });
     return res.json({
       to,
@@ -562,16 +476,17 @@ router.get("/advances", async (req, res) => {
       rows,
       totals: rows.reduce(
         (acc, row) => {
-          acc.issued += row.issued;
-          acc.returned += row.returned;
-          acc.settled += row.settled;
-          acc.outstanding += row.outstanding;
+          acc.issued = addMoney(acc.issued, row.issued);
+          acc.returned = addMoney(acc.returned, row.returned);
+          acc.settled = addMoney(acc.settled, row.settled);
+          acc.outstanding = addMoney(acc.outstanding, row.outstanding);
           return acc;
         },
         { issued: 0, returned: 0, settled: 0, outstanding: 0 }
       ),
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Treasury Advances Error:", error);
     return res.status(500).json({ message: "تعذر تحميل العهد" });
   }
@@ -580,11 +495,12 @@ router.get("/advances", async (req, res) => {
 router.get("/report", async (req, res) => {
   try {
     const today = businessTodayKey();
-    const fromKey = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || "")) ? String(req.query.from) : today;
-    const toKey = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to || "")) ? String(req.query.to) : today;
+    const fromKey = dateKey(dateOnly(req.query.from ?? today));
+    const toKey = dateKey(dateOnly(req.query.to ?? today));
     if (fromKey > toKey) return res.status(400).json({ message: "تاريخ البداية يجب أن يكون قبل تاريخ النهاية" });
 
-    const entity = ENTITIES.has(String(req.query.entity || "").toUpperCase()) ? String(req.query.entity).toUpperCase() : "ALL";
+    const entity = String(req.query.entity || "ALL").toUpperCase();
+    if (entity !== "ALL" && !ENTITIES.has(entity)) return res.status(400).json({ message: "الجهة غير صحيحة" });
     const from = parseDate(fromKey);
     const to = parseDate(toKey);
 
@@ -645,7 +561,7 @@ router.get("/report", async (req, res) => {
         if (String(tx.cashbox_id) !== String(box.id) || deletedCashIds.has(String(tx.id))) continue;
         if (!isOnOrAfterOpening(tx.transaction_date, opening)) continue;
         const amount = Number(tx.amount || 0);
-        balance += tx.type === "IN" ? amount : -amount;
+        balance = addMoney(balance, tx.type === "IN" ? amount : -amount);
       }
       cashboxBalances.push({
         id: Number(box.id),
@@ -677,7 +593,7 @@ router.get("/report", async (req, res) => {
     const incomeByAccount = new Map();
     const addAccountTotal = (map, name, amount) => {
       const key = name || "غير مصنف";
-      map.set(key, (map.get(key) || 0) + Number(amount || 0));
+      map.set(key, addMoney(map.get(key) || 0, amount));
     };
 
     const dailyMap = new Map();
@@ -694,12 +610,12 @@ router.get("/report", async (req, res) => {
       const txEntity = resolveCashboxEntity(tx.cashboxes);
       const day = getDay(key);
       if (tx.type === "IN") {
-        summary.cashIncome += amount;
-        day.income += amount;
+        summary.cashIncome = addMoney(summary.cashIncome, amount);
+        day.income = addMoney(day.income, amount);
         addAccountTotal(incomeByAccount, tx.categories?.name_ar, amount);
       } else {
-        summary.cashExpense += amount;
-        day.expense += amount;
+        summary.cashExpense = addMoney(summary.cashExpense, amount);
+        day.expense = addMoney(day.expense, amount);
         addAccountTotal(expenseByAccount, tx.categories?.name_ar, amount);
       }
       day.count += 1;
@@ -736,35 +652,35 @@ router.get("/report", async (req, res) => {
         const displayEntity = entity === "ALL" ? primaryEntity : entity;
 
         if (["BANK_IN", "OTHER_IN"].includes(type) && (entity === "ALL" || destinationEntity === entity)) {
-          summary.externalIncome += amount;
-          day.income += amount;
-          day.bankIn += amount;
+          summary.externalIncome = addMoney(summary.externalIncome, amount);
+          day.income = addMoney(day.income, amount);
+          day.bankIn = addMoney(day.bankIn, amount);
           addAccountTotal(incomeByAccount, entry.category?.name_ar, amount);
         }
         if (["EXPENSE", "ADVANCE_SETTLEMENT"].includes(type) && (entity === "ALL" || line.entity_code === entity)) {
-          summary.externalExpense += amount;
-          day.expense += amount;
+          summary.externalExpense = addMoney(summary.externalExpense, amount);
+          day.expense = addMoney(day.expense, amount);
           addAccountTotal(expenseByAccount, entry.category?.name_ar, amount);
         }
         if (type === "SUPPLIER_PAYMENT" && (entity === "ALL" || line.entity_code === entity)) {
-          summary.supplierPayments += amount;
-          summary.externalExpense += amount;
-          day.expense += amount;
+          summary.supplierPayments = addMoney(summary.supplierPayments, amount);
+          summary.externalExpense = addMoney(summary.externalExpense, amount);
+          day.expense = addMoney(day.expense, amount);
           addAccountTotal(expenseByAccount, entry.category?.name_ar, amount);
         }
         if (type === "ADVANCE" && (entity === "ALL" || line.entity_code === entity)) {
-          summary.advancesIssued += amount;
-          day.advances += amount;
+          summary.advancesIssued = addMoney(summary.advancesIssued, amount);
+          day.advances = addMoney(day.advances, amount);
         }
-        if (type === "ADVANCE_RETURN" && (entity === "ALL" || line.entity_code === entity)) summary.advancesReturned += amount;
-        if (type === "ADVANCE_SETTLEMENT" && (entity === "ALL" || line.entity_code === entity)) summary.advancesSettled += amount;
+        if (type === "ADVANCE_RETURN" && (entity === "ALL" || line.entity_code === entity)) summary.advancesReturned = addMoney(summary.advancesReturned, amount);
+        if (type === "ADVANCE_SETTLEMENT" && (entity === "ALL" || line.entity_code === entity)) summary.advancesSettled = addMoney(summary.advancesSettled, amount);
         if (["BANK_OUT", "OTHER_OUT"].includes(type) && (entity === "ALL" || sourceEntity === entity)) {
-          summary.bankOut += amount;
-          day.bankOut += amount;
+          summary.bankOut = addMoney(summary.bankOut, amount);
+          day.bankOut = addMoney(day.bankOut, amount);
         }
         if (type === "TRANSFER") {
-          if (entity === "ALL" || sourceEntity === entity) summary.transfersOut += amount;
-          if (entity === "ALL" || destinationEntity === entity) summary.transfersIn += amount;
+          if (entity === "ALL" || sourceEntity === entity) summary.transfersOut = addMoney(summary.transfersOut, amount);
+          if (entity === "ALL" || destinationEntity === entity) summary.transfersIn = addMoney(summary.transfersIn, amount);
         }
 
         day.count += 1;
@@ -789,13 +705,13 @@ router.get("/report", async (req, res) => {
       }
     }
 
-    summary.totalIncome = summary.cashIncome + summary.externalIncome;
-    summary.totalExpense = summary.cashExpense + summary.externalExpense;
-    summary.netIncomeExpense = summary.totalIncome - summary.totalExpense;
-    summary.outstandingAdvances = advances.reduce((sum, row) => sum + row.outstanding, 0);
-    summary.cashboxClosing = cashboxBalances.reduce((sum, row) => sum + row.balance, 0);
-    summary.bankWalletClosing = activeAccounts.reduce((sum, row) => sum + Number(row.current_balance || 0), 0);
-    summary.totalLiquidity = summary.cashboxClosing + summary.bankWalletClosing;
+    summary.totalIncome = addMoney(summary.cashIncome, summary.externalIncome);
+    summary.totalExpense = addMoney(summary.cashExpense, summary.externalExpense);
+    summary.netIncomeExpense = addMoney(summary.totalIncome, -summary.totalExpense);
+    summary.outstandingAdvances = advances.reduce((sum, row) => addMoney(sum, row.outstanding), 0);
+    summary.cashboxClosing = cashboxBalances.reduce((sum, row) => addMoney(sum, row.balance), 0);
+    summary.bankWalletClosing = activeAccounts.reduce((sum, row) => addMoney(sum, row.current_balance || 0), 0);
+    summary.totalLiquidity = addMoney(summary.cashboxClosing, summary.bankWalletClosing);
 
     const inventory = items.map((item) => {
       let closingStock = 0;
@@ -822,6 +738,7 @@ router.get("/report", async (req, res) => {
       movements: movements.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id),
     });
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     console.error("Treasury Report Error:", error);
     return res.status(500).json({ message: "تعذر إنشاء التقرير الشامل" });
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSessionRole } from "../../components/AccessGate";
 import { useEffect, useMemo, useState } from "react";
 import Sidebar from "../../components/Sidebar";
 import { apiFetch } from "../../lib/api";
@@ -11,17 +12,17 @@ const GROUP_LABELS = {
 };
 
 export default function TransactionsPage() {
-  const [role, setRole] = useState("");
+  const role = useSessionRole();
   const [type, setType] = useState("IN");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [transactionDate, setTransactionDate] = useState(
-    new Date().toISOString().split("T")[0]
+    new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Riyadh" })
   );
   const [cashboxes, setCashboxes] = useState([]);
   const [categories, setCategories] = useState([]);
   const [cashboxId, setCashboxId] = useState("");
-  const [categoryId, setCategoryId] = useState("");
+  const [chosenCategory, setCategoryId] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [showNewAccount, setShowNewAccount] = useState(false);
@@ -40,11 +41,6 @@ export default function TransactionsPage() {
   };
 
   useEffect(() => {
-    try {
-      const user = JSON.parse(localStorage.getItem("user") || "{}");
-      setRole(user.role || "");
-    } catch {}
-
     Promise.all([
       apiFetch("/api/master-data/cashboxes").then((res) => res.json()),
       apiFetch("/api/master-data/categories").then((res) => res.json()),
@@ -81,10 +77,14 @@ export default function TransactionsPage() {
     return result;
   }, [filteredCategories, type]);
 
-  useEffect(() => {
-    setCategoryId(filteredCategories.length ? String(filteredCategories[0].id) : "");
-    setNewAccountGroup(type === "IN" ? "INCOME" : "EXPENSE");
-  }, [type, categories]);
+  const categoryId = filteredCategories.some((item) => String(item.id) === chosenCategory)
+    ? chosenCategory : String(filteredCategories[0]?.id ?? "");
+
+  const changeType = (nextType) => {
+    setType(nextType);
+    setCategoryId("");
+    setNewAccountGroup(nextType === "IN" ? "INCOME" : "EXPENSE");
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -174,7 +174,7 @@ export default function TransactionsPage() {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block mb-2 font-bold">نوع العملية</label>
-                <select value={type} onChange={(e) => setType(e.target.value)} className="w-full border p-3 rounded-lg">
+                <select value={type} onChange={(e) => changeType(e.target.value)} className="w-full border p-3 rounded-lg">
                   <option value="IN">إيراد / سند قبض</option>
                   <option value="OUT">مصروف / سند صرف</option>
                 </select>

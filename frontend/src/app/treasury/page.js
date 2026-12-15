@@ -1,5 +1,6 @@
 "use client";
 
+import { useSessionRole } from "../../components/AccessGate";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Sidebar from "../../components/Sidebar";
@@ -43,7 +44,7 @@ const emptyLine = (entity = "TOLAN") => ({
 
 export default function TreasuryDailyPage() {
   const router = useRouter();
-  const [role, setRole] = useState("");
+  const role = useSessionRole();
   const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [entries, setEntries] = useState([]);
@@ -55,7 +56,7 @@ export default function TreasuryDailyPage() {
   const [lines, setLines] = useState([emptyLine()]);
   const [editId, setEditId] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
 
   const canEdit = role === "CEO" || role === "MANAGER";
@@ -68,15 +69,12 @@ export default function TreasuryDailyPage() {
   const needsCategory = isExpenseCategory || isIncomeCategory;
   const filteredCategories = categories.filter((category) => isIncomeCategory ? category.type === "INCOME" : category.type === "EXPENSE");
 
-  const loadData = async () => {
-    setLoading(true);
-    setMessage("");
-    try {
-      const [accountsRes, categoriesRes, entriesRes] = await Promise.all([
+  const loadData = () => {
+    return Promise.all([
         apiFetch("/api/treasury/accounts"),
         apiFetch("/api/master-data/categories"),
         apiFetch("/api/treasury/entries?limit=120"),
-      ]);
+      ]).then(async ([accountsRes, categoriesRes, entriesRes]) => {
       const [accountData, categoryData, entryData] = await Promise.all([accountsRes.json(), categoriesRes.json(), entriesRes.json()]);
       if (!accountsRes.ok) throw new Error(accountData.message || "تعذر تحميل الحسابات");
       if (!categoriesRes.ok) throw new Error(categoryData.message || "تعذر تحميل دليل الحسابات");
@@ -86,12 +84,10 @@ export default function TreasuryDailyPage() {
       setCategories(safeCategories);
       setCategoryId((current) => current || String(safeCategories.find((category) => category.type === "EXPENSE")?.id || ""));
       setEntries(Array.isArray(entryData) ? entryData : []);
-    } catch (error) {
+    }).catch((error) => {
       console.error(error);
       setMessage(error.message || "تعذر تحميل بيانات الخزينة");
-    } finally {
-      setLoading(false);
-    }
+    }).finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -101,9 +97,7 @@ export default function TreasuryDailyPage() {
       router.replace("/dashboard");
       return;
     }
-    setRole(user.role || "");
     loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   const totalAmount = useMemo(
@@ -188,6 +182,7 @@ export default function TreasuryDailyPage() {
 
       setMessage(editId ? "تم تعديل الحركة بنجاح" : "تم حفظ الحركة بنجاح");
       resetForm();
+      setLoading(true);
       await loadData();
     } catch (error) {
       console.error(error);
@@ -223,6 +218,7 @@ export default function TreasuryDailyPage() {
       if (!response.ok) throw new Error(result.message || "تعذر حذف الحركة");
       setMessage("تم حذف الحركة");
       if (editId === entry.id) resetForm();
+      setLoading(true);
       await loadData();
     } catch (error) {
       setMessage(error.message || "تعذر حذف الحركة");
@@ -368,7 +364,7 @@ export default function TreasuryDailyPage() {
           <div className="cb-panel-body">
             <div className="cb-panel-head">
               <div><h2 className="cb-panel-title">آخر الحركات المحفوظة</h2><p className="cb-panel-subtitle">الحفظ دائم، والتعديل والحذف متاحان للمالك والمدير المالي</p></div>
-              <button type="button" onClick={loadData} className="cb-outline-button">تحديث</button>
+              <button type="button" onClick={() => { setLoading(true); loadData(); }} className="cb-outline-button">تحديث</button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-sm">

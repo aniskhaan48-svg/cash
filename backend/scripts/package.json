@@ -1,0 +1,11 @@
+{
+  "name": "cashbox-local-simulation",
+  "private": true,
+  "scripts": {
+    "test": "node simulate.js",
+    "test:web": "node simulate.js --web"
+  },
+  "devDependencies": {
+    "mysql-memory-server": "1.18.0"
+  }
+}

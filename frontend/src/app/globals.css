@@ -1029,29 +1029,56 @@ textarea {
 .cb-warehouse-action.neutral .cb-warehouse-action-icon { color: #96671f; background: #f4e2bd; }
 
 .cb-warehouse-recent { margin-bottom: 16px; }
-.cb-warehouse-movement-list { display: flex; flex-direction: column; }
 
-.cb-warehouse-movement-row {
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 64px;
-  padding: 9px 0;
-  border-bottom: 1px dashed #eadfce;
+.cb-stock-scroll {
+  overflow-x: auto;
+  border: 1px solid #d8ccb7;
+  border-radius: 8px;
 }
 
-.cb-warehouse-movement-row:last-child { border-bottom: 0; }
-
-.cb-warehouse-movement-type {
-  padding: 6px 10px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 900;
+.cb-stock-table {
+  width: 100%;
+  min-width: 640px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: #382f24;
 }
 
-.cb-warehouse-movement-type.in { color: #557133; background: #e7edd7; }
-.cb-warehouse-movement-type.out { color: #b64a31; background: #f5ded3; }
+.cb-warehouse-recent .cb-stock-table { min-width: 500px; }
+
+.cb-stock-table :is(th, td) {
+  text-align: center;
+  vertical-align: middle;
+  padding: 12px 8px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  border-inline-end: 1px solid #e3daca;
+}
+
+.cb-stock-table :is(th, td):last-child { border-inline-end: 0; }
+.cb-stock-table thead { background: #4b4a24; color: white; }
+.cb-stock-table thead th { border-color: #787650; font-weight: 800; }
+.cb-stock-table tbody tr + tr { border-top: 1px solid #e3daca; }
+.cb-stock-table tbody tr:nth-child(even) { background: #faf8f3; }
+.cb-stock-table tbody tr:hover { background: #f7f1e5; }
+.cb-stock-table tbody td { font-weight: 600; }
+.cb-stock-table tfoot {
+  background: #f2ecdf;
+  border-top: 2px solid #cdbb99;
+  font-weight: 800;
+}
+
+.cb-stock-table .cb-stock-in { color: #23643e; }
+.cb-stock-table .cb-stock-out { color: #a13e2c; }
+.cb-stock-table .cb-stock-empty { color: #716453; padding: 28px 12px; }
+
+@media (max-width: 640px) {
+  .cb-stock-table { min-width: 520px; font-size: 13px; }
+  .cb-warehouse-recent .cb-stock-table { min-width: 410px; }
+  .cb-stock-table :is(th, td) { padding: 10px 5px; }
+}
 
 .cb-inventory-page-grid {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -1161,16 +1188,12 @@ textarea {
 @media (max-width: 820px) {
   .cb-warehouse-items,
   .cb-inventory-actions { grid-template-columns: 1fr; }
-  .cb-warehouse-movement-row { grid-template-columns: 40px minmax(0, 1fr) auto; }
-  .cb-warehouse-movement-type { display: none; }
 }
 
 @media (max-width: 560px) {
   .cb-warehouse-summary { grid-template-columns: 1fr; }
   .cb-warehouse-item-moves { grid-template-columns: 1fr; }
   .cb-inventory-entry-row { grid-template-columns: 1fr; }
-  .cb-warehouse-movement-row { grid-template-columns: 36px minmax(0, 1fr); }
-  .cb-warehouse-movement-row .cb-transaction-amount { grid-column: 2; }
 }
 
 .cb-nav-group-title {
