@@ -1,5 +1,6 @@
 "use client";
 
+import InventoryPdfButton from "./InventoryPdfButton";
 import InventoryQuantity from "../../../components/InventoryQuantity";
 import InventoryMovements from "../../../components/InventoryMovements";
 import { useEffect, useState } from "react";
@@ -107,7 +108,10 @@ export default function InventoryReportsPage() {
             <h1 className="cb-welcome-title">تقارير المخزون</h1>
             <p className="cb-welcome-subtitle">التقرير اليومي والشهري للكروت والأساور وحركة الإدخال والاستهلاك</p>
           </div>
-          <button onClick={exportExcel} disabled={!data} className="cb-outline-button">تصدير Excel</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={exportExcel} disabled={!data} className="cb-outline-button">تصدير Excel</button>
+            <InventoryPdfButton data={data} disabled={loading} />
+          </div>
         </header>
 
         <section className="cb-panel mb-5">
