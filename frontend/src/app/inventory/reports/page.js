@@ -71,32 +71,23 @@ export default function InventoryReportsPage() {
   };
 
   const exportExcel = async () => {
-    if (!data) return;
-    const XLSXModule = await import("xlsx");
-    const XLSX = XLSXModule.default || XLSXModule;
-    const rows = [
-      [data.period === "daily" ? "التقرير اليومي للمخزون" : "التقرير الشهري للمخزون"],
-      ["الفترة", `${data.from} إلى ${data.to}`],
-      [],
-      ["الصنف", "رصيد أول الفترة", "الإدخال", "الاستهلاك", "رصيد آخر الفترة"],
-      ...(data.items || []).map((item) => [item.name, item.openingStock, item.totalIn, item.totalOut, item.closingStock]),
-      ["الإجمالي", data.totals.openingStock, data.totals.totalIn, data.totals.totalOut, data.totals.closingStock],
-      [],
-      ["تفاصيل الحركة"],
-      ["التاريخ", "الصنف", "نوع الحركة", "الكمية", "الرصيد بعد الحركة"],
-      ...(data.movements || []).map((movement) => [
-        movement.date.slice(0, 10),
-        movement.itemName,
-        movement.type === "IN" ? "إدخال" : "استهلاك",
-        movement.quantity,
-        movement.balanceAfter,
-      ]),
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    ws["!cols"] = [{ wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 20 }];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "تقرير المخزون");
-    XLSX.writeFile(wb, `inventory-${data.period}-${data.label}.xlsx`);
+    if (!data || loading) return;
+    try {
+      const { inventoryWorkbook } = await import("./inventoryExcel");
+      const url = URL.createObjectURL(inventoryWorkbook(data));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `inventory-${data.period}-${data.label}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    } catch {
+      window.alert("تعذر إنشاء ملف Excel. أعد عرض التقرير ثم حاول مرة أخرى.");
+    }
   };
 
   return (
@@ -109,7 +100,7 @@ export default function InventoryReportsPage() {
             <p className="cb-welcome-subtitle">التقرير اليومي والشهري للكروت والأساور وحركة الإدخال والاستهلاك</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button onClick={exportExcel} disabled={!data} className="cb-outline-button">تصدير Excel</button>
+            <button onClick={exportExcel} disabled={!data || loading} className="cb-outline-button">تصدير Excel</button>
             <InventoryPdfButton data={data} disabled={loading} />
           </div>
         </header>
